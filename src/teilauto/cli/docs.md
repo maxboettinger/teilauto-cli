@@ -26,7 +26,7 @@ main() ── error mapping ──> exit code
 
 **Command modules**:
 
-- `auth.py`: `login` prompts email + hidden password, POSTs `/tokens`, stores only the token; a 401 becomes "Invalid email or password." `status` reports `expired` and exits 3 when logged out or expired (after printing JSON in `--json` mode). `logout` lets a keyring delete failure surface as `ConfigError` and warns when `TEILAUTO_TOKEN` still provides a token.
+- `auth.py`: `login` prompts email or customer number + hidden password, POSTs `/tokens` with `api.prov_id` and `api.key`, stores only the token; a 401 becomes "Invalid login or password." `status` reports `expired` and exits 3 when logged out or expired (after printing JSON in `--json` mode). `logout` lets a keyring delete failure surface as `ConfigError` and warns when `TEILAUTO_TOKEN` still provides a token.
 - `cars.py`: `list` = one `find_cars` call, `show` = bookee detail + unavailabilities.
 - `price.py`: panel with offset-bearing times; suggests login when no price came back and the token is missing or expired.
 - `bookings.py`: `list` filters past bookings client-side unless `--all` (an offset-less end counts as UTC). `create` requires `--yes` with `--json`; without `--json` it shows a confirmation panel with car, offset-bearing times and an "estimate" line ("estimate (48 h cap)" for CityFlitzers), and skips the car and price lookup entirely in JSON mode. When `--from now` and a prompt was shown, start (and a `--for` end) is recomputed after confirmation so the booking does not start in the past. `cancel` fetches and shows the booking before confirming; `--json` requires `--yes` and prints `{"id", "cancelled": true}`.

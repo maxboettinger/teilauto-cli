@@ -12,7 +12,7 @@ This is the only layer allowed to touch `httpx` for the Cantamen API (the notifi
 
 ### Core Implementation
 
-`client.py`: `CantamenClient` wraps an `httpx.Client` with the public frontend `x-api-key` (an app identifier baked into the buchen.teilauto.net JS, deliberately committed to source; it only unlocks read-only endpoints) and, when a `token_id` is given, an `authorization: Basic base64("<tokenId>:")` header for member actions. All calls funnel through `_request()`:
+`client.py`: `CantamenClient` wraps an `httpx.Client` with a public app-level `x-api-key` (default: the "Carsharing Deutschland" umbrella app key, deliberately committed to source; it identifies the app and decides which operators allow login; `api.key` overrides it) and, when a `token_id` is given, an `authorization: Basic base64("<tokenId>:")` header for member actions. All calls funnel through `_request()`:
 
 | Situation | GET | POST / DELETE |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ This is the only layer allowed to touch `httpx` for the Cantamen API (the notifi
 - Login errors never echo the response body, so a rejected credential payload cannot reach the terminal.
 - Timestamps in models are raw ISO strings from the API; humanizing happens in @/src/teilauto/output/render.py.
 - The API's own `distance` field is known-unreliable, so the client does not expose it; distances are recomputed with haversine in @/src/teilauto/services/availability.py.
+- `GET /providers?action=CUSTOMER_LOGIN` (`login_providers()`) lists the operators whose customers may log in with the current app key. The website key allows only 118; the umbrella key allows 53 operators (checked 2026-12-10).
 - `GET /bills` (mapped from the official Android app) returns bill summaries; amounts are integer cents in `sum.grossAmount`, the currency is a top-level field. Line items exist only inside the PDF (`expand=billDocument`, inline base64 or a `reference` URL). `download_bill_document()` sends the token and app key only to the API host itself; a reference or redirect to another host is fetched over HTTPS with a bare client.
 - `/prices` may return either a list or a single object; `CantamenClient.price()` takes the first list element.
 - For CityFlitzer (free-floating) cars, `/prices` ignores the requested time window and always quotes a fixed now to +48h worst case. Station-based cars honor the requested window (snapped to a 15-minute grid). This is why @/src/teilauto/cli/autobook.py never calls `/prices`, and why `bookings create` labels the CityFlitzer quote "estimate (48 h cap)". CityFlitzer billing is usage-based, and the backend rewrites a booking's `timeRange.end` to the real trip end once it's returned.

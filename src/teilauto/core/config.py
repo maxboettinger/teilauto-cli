@@ -9,6 +9,7 @@ from pathlib import Path
 import platformdirs
 import tomli_w
 
+from teilauto.api.client import API_KEY, PROV_ID
 from teilauto.api.errors import ConfigError
 
 try:
@@ -22,7 +23,7 @@ VALID_CHANNELS: frozenset[str] = frozenset({"telegram", "ntfy"})
 DEFAULTS: dict = {
     "location": {"lat": 51.3455, "lng": 12.3821, "radius_m": 500},
     "defaults": {"min_fuel": 0.0, "window_min": 30, "interval_sec": 120},
-    "api": {"prov_id": "118"},
+    "api": {"prov_id": PROV_ID, "key": API_KEY},
     "notify": {
         "channels": [],
         "telegram": {"chat_id": ""},
@@ -286,6 +287,10 @@ def validate_value(key: str, value: object) -> object:
         return num
     if key == "notify.channels":
         return _normalize_channels(value)
+    if key in ("api.key", "api.prov_id"):
+        if not isinstance(value, (str, int)) or isinstance(value, bool) or not str(value).strip():
+            raise ConfigError(f"Invalid config value for {key}: must not be empty.", hint=hint)
+        return str(value).strip()
     default = get_value(DEFAULTS, key)
     if isinstance(default, bool):
         if not isinstance(value, bool):
@@ -361,6 +366,7 @@ class Settings:
     window_min: int
     interval_sec: int
     prov_id: str
+    api_key: str
     channels: tuple[str, ...]
     tg_chat_id: str
     ntfy_topic: str
@@ -377,6 +383,7 @@ def load_settings(path: Path | None = None) -> Settings:
         window_min=effective["defaults.window_min"],
         interval_sec=effective["defaults.interval_sec"],
         prov_id=effective["api.prov_id"],
+        api_key=effective["api.key"],
         channels=tuple(effective["notify.channels"]),
         tg_chat_id=effective["notify.telegram.chat_id"],
         ntfy_topic=effective["notify.ntfy.topic"],

@@ -8,7 +8,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from teilauto.api.models import Bill, Booking, Car, Unavailability
+from teilauto.api.models import Bill, Booking, Car, Provider, Unavailability
 from teilauto.services.availability import CarAvailability
 
 console = Console()
@@ -156,6 +156,25 @@ def bills_table(bills: list[Bill], totals: dict[str, float]) -> Table:
             Text(sanitize_text(bill.bill_number or "—")),
             Text(sanitize_text(bill_date_text(bill.bill_date))),
             Text(sanitize_text(amount)),
+        )
+    return table
+
+
+def providers_table(providers: list[Provider], current: str | None = None) -> Table:
+    table = Table(
+        title="Operators",
+        header_style="bold",
+        caption="Set yours with `teilauto config set api.prov_id <ID>`, then log in again.",
+    )
+    for column in ("ID", "Abbrev", "Name", "Selected"):
+        table.add_column(column)
+    for provider in providers:
+        selected = Text("✓", style="green") if provider.id == current else Text("")
+        table.add_row(
+            Text(sanitize_text(provider.id)),
+            Text(sanitize_text(provider.abbrev or "—")),
+            Text(sanitize_text(provider.name or "—")),
+            selected,
         )
     return table
 
