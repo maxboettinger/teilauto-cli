@@ -28,6 +28,7 @@ from teilauto.api.models import (
     TokenInfo,
     Unavailability,
     cars_from_poi,
+    unavailabilities_from_api,
 )
 
 # Public app key baked into the buchen.teilauto.net frontend JS.
@@ -217,7 +218,7 @@ class CantamenClient:
             "/unavailabilities",
             params={"bookeeId": bookee_id, **_wire_window(start, end)},
         )
-        return _parse_objects(data, lambda items: [Unavailability.from_api(item) for item in items])
+        return _parse_objects(data, unavailabilities_from_api)
 
     def price(self, bookee_id: str, start: datetime, end: datetime) -> Price:
         data = self._request(
@@ -245,11 +246,11 @@ class CantamenClient:
         return _parse_object(data, TokenInfo.from_api)
 
     def list_bookings(self) -> list[Booking]:
-        data = self._request("GET", "/bookings")
+        data = self._request("GET", "/bookings", params={"expand": "bookee"})
         return _parse_objects(data, lambda items: [Booking.from_api(item) for item in items])
 
     def get_booking(self, booking_id: str) -> Booking:
-        data = self._request("GET", f"/bookings/{booking_id}")
+        data = self._request("GET", f"/bookings/{booking_id}", params={"expand": "bookee"})
         return _parse_object(data, Booking.from_api)
 
     def create_booking(self, bookee_id: str, start: datetime, end: datetime) -> Booking:

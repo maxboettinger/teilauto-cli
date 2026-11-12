@@ -132,7 +132,7 @@ def bookings_table(bookings: list[Booking]) -> Table:
     for booking in bookings:
         table.add_row(
             Text(sanitize_text(booking.id)),
-            Text(sanitize_text(booking.bookee_id or "—")),
+            Text(sanitize_text(booking.car_label)),
             Text(local_time_with_offset(booking.start)),
             Text(local_time_with_offset(booking.end)),
             Text(sanitize_text(booking.state or "—")),
