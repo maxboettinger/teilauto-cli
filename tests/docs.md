@@ -8,7 +8,7 @@ The pytest suite for the whole package: unit tests per module (client, models, c
 
 ### How it fits into the larger codebase
 
-Tests import the public surfaces documented in @/src/teilauto: the `cli` group from @/src/teilauto/cli, `CantamenClient` from @/src/teilauto/api/client.py, and the core/services modules directly. HTTP is mocked with `respx` against `BASE_URL`, using recorded-API-shaped JSON under @/tests/fixtures (POIs, proposals, prices, bookings, token, unavailabilities). CI (@/.github/workflows/ci.yml) runs the suite across three OSes and Python 3.10/3.12/3.14.
+Tests import the public surfaces documented in @/src/teilauto: the `cli` group from @/src/teilauto/cli, `CantamenClient` from @/src/teilauto/api/client.py, and the core/services modules directly. HTTP is mocked with `respx` against `BASE_URL`, using recorded-API-shaped JSON under @/tests/fixtures (POIs, proposals, prices, bookings, live-shaped bookings, token, unavailabilities). CI (@/.github/workflows/ci.yml) runs the suite across three OSes and Python 3.10/3.12/3.14.
 
 ### Core Implementation
 
@@ -35,6 +35,7 @@ CLI tests invoke `cli` (not `main()`) via `CliRunner` and assert on exit codes, 
 - Autobook has no `--max-price` option and never calls `/prices`; tests assert that `--max-price` is rejected and that the JSON result has no `price` key.
 - Time tests build `ZoneInfo` and fixed-offset `now` values to cover DST gaps, folds, `parse_end_time` rollover and `add_duration` across transitions.
 - The bookings fixture is pinned to far-future dates so the `bookings list` past-filter tests do not depend on the real clock.
+- `bookings.json` keeps the legacy flat shape; `bookings_live.json` and `unavailabilities.json` mirror the live responses (expanded `bookee`, nested `unavailabilityTimeRanges`) with made-up data.
 - Usage-error assertions read `result.stderr` because click ≥ 8.2 prints usage errors there.
 - `test_models.py` covers both `Price.from_api` shapes (live `priceIncl`/`code` and legacy `gross`/`currency`) and booking-id validation. `test_availability.py` covers case-insensitive car-type matching and window coverage.
 - Since `main()` is bypassed in most CLI tests, tests asserting `TeilautoError` behavior check `result.exception` / exit codes from click; `test_cli_root.py` calls `main()` directly for the rendered-error, escaping and control-character paths.
