@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,18 @@ from teilauto.core import tokenstore as _tokenstore
 from teilauto.core.tokenstore import StoredToken
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def plain_words(output: str) -> str:
+    """Help output as lowercase words: ANSI colours and panel borders removed.
+
+    CI forces colour, so rich-click output carries escape codes between words.
+    """
+    text = _ANSI_RE.sub("", output).replace("│", " ")
+    return " ".join(text.lower().split())
 
 
 def load_fixture(name: str):

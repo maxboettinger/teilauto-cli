@@ -4,6 +4,7 @@ import json
 
 import httpx
 
+from conftest import plain_words
 from teilauto.api.errors import ConfigError
 from teilauto.cli import cli
 from teilauto.core import config as cfg
@@ -227,7 +228,7 @@ def test_config_set_repairs_non_table_section(runner, isolated_config):
 def test_config_set_help_warns_about_shell_history_and_env(runner, isolated_config):
     result = runner.invoke(cli, ["config", "set", "--help"])
     assert result.exit_code == 0, result.output
-    flat = " ".join(result.output.lower().split())
+    flat = plain_words(result.output)
     assert "shell history" in flat
     assert "prompt" in flat
     assert "TEILAUTO_TG_BOT_TOKEN" in result.output
