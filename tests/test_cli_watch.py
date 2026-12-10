@@ -137,3 +137,32 @@ def test_watch_escapes_rich_markup_in_errors_and_car_names(
     result_err = runner.invoke(cli, ["watch"])
     assert isinstance(result_err.exception, StopLoop)
     assert "poll failed" in result_err.stderr
+
+
+def test_watch_batches_multiple_new_cars_into_one_notification(
+    runner, isolated_config, respx_mock, monkeypatch, poi_json, proposals_json, one_cycle
+):
+    monkeypatch.setenv("TEILAUTO_NOTIFY_CHANNELS", "ntfy")
+    monkeypatch.setenv("TEILAUTO_NOTIFY_NTFY_TOPIC", "t")
+    two_proposals = [
+        proposals_json[0],
+        {**proposals_json[0], "bookeeId": "222"},
+    ]
+    _mock_search(respx_mock, poi_json, two_proposals)
+    ntfy_route = respx_mock.post("https://ntfy.sh/t").mock(return_value=httpx.Response(200))
+    result = runner.invoke(cli, ["watch"])
+    assert isinstance(result.exception, StopLoop)
+    # 1 startup + 1 batched message for BOTH new cars (not 3!)
+    assert ntfy_route.call_count == 2
+    body = ntfy_route.calls.last.request.content.decode()
+    assert "VW Polo" in body
+    assert "VW Golf" in body
+
+
+def test_watch_quiet_suppresses_per_tick_output(
+    runner, isolated_config, respx_mock, poi_json, proposals_json, one_cycle
+):
+    _mock_search(respx_mock, poi_json, proposals_json)
+    result = runner.invoke(cli, ["-q", "watch"])
+    assert isinstance(result.exception, StopLoop)
+    assert result.output == ""

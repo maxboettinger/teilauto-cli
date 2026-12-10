@@ -5,7 +5,7 @@ from rich.markup import escape
 
 from teilauto.api.errors import ConfigError
 from teilauto.output.render import console
-from teilauto.services.notify import build_notifiers, send_all
+from teilauto.services.notify import build_notifiers, close_all, send_all
 
 
 @click.group()
@@ -23,7 +23,10 @@ def test_notify(app) -> None:
             "No notification channels configured.",
             hint="Run `teilauto config set notify.channels telegram` (or ntfy) first.",
         )
-    errors = send_all(notifiers, "teilauto test", "Test notification from teilauto ✓")
+    try:
+        errors = send_all(notifiers, "teilauto test", "Test notification from teilauto ✓")
+    finally:
+        close_all(notifiers)
     failed = {e.split(":", 1)[0] for e in errors}
     for notifier in notifiers:
         if notifier.name in failed:
