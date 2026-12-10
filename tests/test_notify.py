@@ -133,3 +133,79 @@ def test_notifiers_reuse_and_close_httpx_client(respx_mock):
     close_all([tg, ntfy])
     assert client_tg.is_closed
     assert client_ntfy.is_closed
+
+
+def test_build_notifiers_missing_telegram_hint_points_to_prompt_or_env(monkeypatch):
+    monkeypatch.delenv("TEILAUTO_TG_BOT_TOKEN", raising=False)
+    monkeypatch.setattr("teilauto.services.notify.base.load_secret", lambda name: None)
+    with pytest.raises(ConfigError) as exc_info:
+        build_notifiers(_settings(channels=("telegram",), tg_chat_id="42"))
+    hint = exc_info.value.hint or ""
+    assert "<token>" not in hint
+    assert "TEILAUTO_TG_BOT_TOKEN" in hint
+    assert "prompt" in hint.lower()
+
+
+def test_telegram_token_never_reaches_info_logs(respx_mock, caplog):
+    import logging
+
+    token = "999888:SYNTHETIC_SECRET_TOKEN_XYZ"
+    respx_mock.post(f"https://api.telegram.org/bot{token}/sendMessage").mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+    with caplog.at_level(logging.INFO):
+        TelegramNotifier(token, "42").send("Title", "Body")
+    assert caplog.records  # httpx logged the request at INFO
+    assert token not in caplog.text
+    assert "SYNTHETIC_SECRET_TOKEN_XYZ" not in caplog.text
+    for record in caplog.records:
+        assert "SYNTHETIC_SECRET_TOKEN_XYZ" not in record.getMessage()
+
+
+def test_telegram_splits_large_batch_at_line_boundaries(respx_mock):
+    from urllib.parse import parse_qs
+
+    route = respx_mock.post("https://api.telegram.org/botTOK/sendMessage").mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+    title = "60 CityFlitzers available"
+    lines = [
+        f"🚗 Car-{i:02d} (L-TA {1000 + i}) — 80% fuel — Very Long Leipzig Street Name Number {i}"
+        for i in range(60)
+    ]
+    assert len(title) + 1 + len("\n".join(lines)) > 4096
+
+    TelegramNotifier("TOK", "42").send(title, "\n".join(lines))
+    assert route.call_count >= 2
+
+    received_lines: list[str] = []
+    for call in route.calls:
+        text = parse_qs(call.request.content.decode())["text"][0]
+        assert len(text) <= 4096
+        assert text.startswith(f"{title}\n")
+        received_lines.extend(text.split("\n")[1:])
+    assert received_lines == lines
+
+
+@pytest.mark.parametrize("status", [301, 302, 307])
+def test_notifiers_reject_3xx_redirects(respx_mock, status):
+    respx_mock.post("https://api.telegram.org/botTOK/sendMessage").mock(
+        return_value=httpx.Response(status, headers={"Location": "https://example.org"})
+    )
+    respx_mock.post("https://ntfy.sh/t").mock(
+        return_value=httpx.Response(status, headers={"Location": "https://example.org"})
+    )
+    with pytest.raises(RuntimeError, match=str(status)):
+        TelegramNotifier("TOK", "42").send("t", "m")
+    with pytest.raises(RuntimeError, match=str(status)):
+        NtfyNotifier("https://ntfy.sh", "t").send("t", "m")
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+def test_notifiers_accept_2xx(respx_mock, status):
+    respx_mock.post("https://api.telegram.org/botTOK/sendMessage").mock(
+        return_value=httpx.Response(status)
+    )
+    respx_mock.post("https://ntfy.sh/t").mock(return_value=httpx.Response(status))
+    TelegramNotifier("TOK", "42").send("t", "m")
+    NtfyNotifier("https://ntfy.sh", "t").send("t", "m")

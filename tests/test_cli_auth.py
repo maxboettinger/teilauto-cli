@@ -145,3 +145,11 @@ def test_logout_fails_when_password_delete_error_leaves_credential(
     assert isinstance(result.exception, ConfigError)
     assert result.exception.exit_code == 1
     assert "Cancelled by user" in str(result.exception)
+
+
+def test_auth_login_help_warns_about_shell_history(runner, isolated_config):
+    result = runner.invoke(cli, ["auth", "login", "--help"])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.replace("│", " ").lower().split())
+    assert "shell history" in flat
+    assert "prompt" in flat

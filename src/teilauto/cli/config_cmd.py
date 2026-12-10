@@ -68,7 +68,9 @@ def set_config(key: str, value: str | None) -> None:
     """Set a config value, e.g. `teilauto config set location.radius_m 800`.
 
     Secrets (notify.telegram.bot_token) are stored in the OS keyring, not the file.
-    Omit VALUE for secret keys to enter it via a hidden prompt.
+    Omit VALUE for secret keys to enter it via a hidden prompt, or set
+    TEILAUTO_TG_BOT_TOKEN in the environment (passing a secret as VALUE lands in
+    shell history).
     """
     _check_key(key)
     if key in SECRET_KEYS:

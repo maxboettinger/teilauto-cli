@@ -32,5 +32,5 @@ class NtfyNotifier:
             resp = self._get_client().post(self._url, content=message.encode(), headers=headers)
         except httpx.HTTPError as exc:  # transport errors; never expose exc text (may embed URL)
             raise RuntimeError(f"ntfy request failed ({type(exc).__name__})") from exc
-        if resp.status_code >= 400:
+        if not (200 <= resp.status_code < 300):
             raise RuntimeError(f"ntfy returned HTTP {resp.status_code}")

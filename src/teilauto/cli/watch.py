@@ -109,7 +109,7 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
                         for ca in tick.new:
                             console.print(f"  [green]★[/green] {escape(describe(ca))}")
                     if tick.new:
-                        lines = [f"🚗 {describe(ca)}" for ca in tick.new]
+                        lines = ["🚗 " + " ".join(describe(ca).splitlines()) for ca in tick.new]
                         title = (
                             "CityFlitzer available"
                             if len(tick.new) == 1

@@ -166,3 +166,57 @@ def test_watch_quiet_suppresses_per_tick_output(
     result = runner.invoke(cli, ["-q", "watch"])
     assert isinstance(result.exception, StopLoop)
     assert result.output == ""
+
+
+def test_watch_splits_huge_telegram_batch_within_4096_limit(
+    runner, isolated_config, respx_mock, monkeypatch, one_cycle
+):
+    from urllib.parse import parse_qs
+
+    monkeypatch.setenv("TEILAUTO_NOTIFY_CHANNELS", "telegram")
+    monkeypatch.setenv("TEILAUTO_NOTIFY_TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("TEILAUTO_TG_BOT_TOKEN", "TOK")
+
+    bookees = [
+        {
+            "id": str(1000 + i),
+            "displayName": f"CityFlitzer Long Display Name {i:02d}",
+            "licenseNumber": f"L-CF {1000 + i}",
+            "fuelLevel": 80,
+            "bookeeType": {"name": "cityFlitzer"},
+        }
+        for i in range(60)
+    ]
+    pois = [
+        {
+            "id": "poi-big",
+            "places": [
+                {
+                    "id": "place-big",
+                    "name": "Very Long Street Address In Central Leipzig Number 123",
+                    "geoCoordinate": {"latitude": 51.3455, "longitude": 12.3821},
+                    "bookees": bookees,
+                }
+            ],
+        }
+    ]
+    proposals = [{"bookeeId": b["id"], "timeRange": {}} for b in bookees]
+    _mock_search(respx_mock, pois, proposals)
+    tg_route = respx_mock.post("https://api.telegram.org/botTOK/sendMessage").mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+
+    result = runner.invoke(cli, ["watch"])
+    assert isinstance(result.exception, StopLoop)
+    # 1 startup message + at least 2 chunked car-batch messages
+    assert tg_route.call_count >= 3
+    alert_calls = tg_route.calls[1:]
+    seen_cars: list[str] = []
+    for call in alert_calls:
+        text = parse_qs(call.request.content.decode())["text"][0]
+        assert len(text) <= 4096
+        assert text.startswith("60 CityFlitzers available\n")
+        seen_cars.extend(text.split("\n")[1:])
+    assert len(seen_cars) == 60
+    for i in range(60):
+        assert any(f"L-CF {1000 + i}" in line for line in seen_cars)
