@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `teilauto bills list` and `bills download`: bill summaries with the
+  accumulated total per currency, a `--year` filter, and download of the
+  itemized bill PDF (`billDocument`, inline base64 or a reference URL).
 - `autobook --allow-existing`. Without it, autobook refuses to start while you
   have an upcoming booking, and a lock allows one autobook per machine.
 - `bookings cancel --json`; `cancel` shows the booking before confirming.

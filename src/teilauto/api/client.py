@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import math
 import sys
 import time
@@ -21,6 +22,8 @@ from teilauto.api.errors import (
     TransientApiError,
 )
 from teilauto.api.models import (
+    Bill,
+    BillDocument,
     Booking,
     Car,
     Price,
@@ -269,3 +272,59 @@ class CantamenClient:
 
     def cancel_booking(self, booking_id: str) -> None:
         self._request("DELETE", f"/bookings/{booking_id}")
+
+    def list_bills(self, *, expand_document: bool = False) -> list[Bill]:
+        expand = ["customerId"]
+        if expand_document:
+            expand.append("billDocument")
+        data = self._request("GET", "/bills", params={"expand": expand, "sort": "-billDate"})
+        # Tolerate a wrapped object; the app treats the response as a plain array.
+        if isinstance(data, dict):
+            wrapped = data.get("items", data.get("bills"))
+            data = wrapped if isinstance(wrapped, list) else data
+        return _parse_objects(data, lambda items: [Bill.from_api(item) for item in items])
+
+    def download_bill_document(self, document: BillDocument) -> bytes:
+        if document.base64_string:
+            try:
+                return base64.b64decode(document.base64_string, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ApiError("The bill document is not valid base64.") from exc
+        if document.reference:
+            return self._fetch_document(document.reference)
+        raise ApiError("Bill has no downloadable document.")
+
+    def _fetch_document(self, reference: str) -> bytes:
+        """Fetch a document URL; credentials go only to the API host itself.
+
+        A reference on another host (or a redirect to one) is fetched with a
+        bare client, so the session token and app key never leave the API.
+        """
+        api = self._http.base_url
+        url = api.join(reference)
+        try:
+            if url.netloc == api.netloc and url.scheme == api.scheme:
+                resp = self._http.get(url, follow_redirects=False)
+                if resp.status_code == 401:
+                    raise AuthRequiredError()
+                if resp.is_redirect and "location" in resp.headers:
+                    resp = self._fetch_foreign(url.join(resp.headers["location"]))
+            else:
+                resp = self._fetch_foreign(url)
+        except httpx.HTTPError as exc:
+            raise ApiError(f"Document download failed: {type(exc).__name__}.") from exc
+        if resp.status_code >= 400 or resp.is_redirect:
+            raise ApiError(f"Document download failed (HTTP {resp.status_code}).")
+        return resp.content
+
+    def _fetch_foreign(self, url: httpx.URL, max_redirects: int = 5) -> httpx.Response:
+        """GET without credentials, HTTPS only on every hop."""
+        with httpx.Client(timeout=self._http.timeout, follow_redirects=False) as bare:
+            for _ in range(max_redirects + 1):
+                if url.scheme != "https":
+                    raise ApiError("Refusing to download the bill document over plain HTTP.")
+                resp = bare.get(url)
+                if not (resp.is_redirect and "location" in resp.headers):
+                    return resp
+                url = url.join(resp.headers["location"])
+        raise ApiError("Document download failed: too many redirects.")
