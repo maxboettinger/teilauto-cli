@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,9 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10
     import tomli as tomllib
+
+MIN_INTERVAL_SEC = 15  # polling etiquette floor for watch and autobook
+VALID_CHANNELS: frozenset[str] = frozenset({"telegram", "ntfy"})
 
 DEFAULTS: dict = {
     "location": {"lat": 51.3455, "lng": 12.3821, "radius_m": 500},
@@ -87,7 +91,11 @@ def set_value(data: dict, key: str, value: object) -> None:
     parts = key.split(".")
     node = data
     for part in parts[:-1]:
-        node = node.setdefault(part, {})
+        child = node.get(part)
+        if not isinstance(child, dict):
+            child = {}
+            node[part] = child
+        node = child
     node[parts[-1]] = value
 
 
@@ -129,13 +137,191 @@ def _cast(key: str, value: object, caster):
         ) from exc
 
 
+def _split_list(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def parse_value_for_key(key: str, text: str) -> object:
+    """Parse raw text according to the DEFAULTS leaf type for `key`."""
+    default = get_value(DEFAULTS, key)
+    if isinstance(default, bool):
+        low = text.strip().lower()
+        if low == "true":
+            return True
+        if low == "false":
+            return False
+        raise ConfigError(
+            f"Invalid config value for {key}: expected 'true' or 'false', got {text!r}.",
+            hint=f"`teilauto config set {key} true|false`",
+        )
+    if isinstance(default, int):
+        try:
+            return int(text.strip())
+        except ValueError as exc:
+            raise ConfigError(
+                f"Invalid config value for {key}: expected an integer, got {text!r}.",
+                hint=f"`teilauto config set {key} <integer>`",
+            ) from exc
+    if isinstance(default, float):
+        try:
+            value = float(text.strip())
+        except ValueError as exc:
+            raise ConfigError(
+                f"Invalid config value for {key}: expected a number, got {text!r}.",
+                hint=f"`teilauto config set {key} <number>`",
+            ) from exc
+        if not math.isfinite(value):
+            raise ConfigError(
+                f"Invalid config value for {key}: must be a finite number, got {text!r}.",
+                hint=f"`teilauto config set {key} <number>`",
+            )
+        return value
+    if isinstance(default, list):
+        return _split_list(text)
+    return text
+
+
+def _normalize_channels(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = _split_list(value)
+    elif isinstance(value, (list, tuple)):
+        items = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ConfigError(
+                    f"Invalid config value for notify.channels: expected strings, got {item!r}.",
+                    hint="Valid channels: telegram, ntfy.",
+                )
+            items.append(item.strip())
+    else:
+        raise ConfigError(
+            f"Invalid config value for notify.channels: expected a list, got {value!r}.",
+            hint="Valid channels: telegram, ntfy.",
+        )
+    unknown = [ch for ch in items if ch not in VALID_CHANNELS]
+    if unknown:
+        bad = ", ".join(repr(u) for u in unknown)
+        raise ConfigError(
+            f"Invalid config value for notify.channels: unknown channel(s) {bad}.",
+            hint="Valid channels: telegram, ntfy.",
+        )
+    return items
+
+
+def validate_value(key: str, value: object) -> object:
+    """Validate type and allowed range for `key`, returning the normalized value."""
+    hint = f"Fix it with `teilauto config set {key} <value>` or `teilauto config unset {key}`."
+
+    def _require_int() -> int:
+        if isinstance(value, (bool, float)):
+            raise ConfigError(
+                f"Invalid config value for {key}: expected an integer, got {value!r}.",
+                hint=hint,
+            )
+        return _cast(key, value, int)
+
+    def _require_finite_float() -> float:
+        if isinstance(value, bool):
+            raise ConfigError(
+                f"Invalid config value for {key}: expected a number, got {value!r}.",
+                hint=hint,
+            )
+        num = _cast(key, value, float)
+        if not math.isfinite(num):
+            raise ConfigError(
+                f"Invalid config value for {key}: must be a finite number, got {value!r}.",
+                hint=hint,
+            )
+        return num
+
+    if key == "location.lat":
+        num = _require_finite_float()
+        if not (-90.0 <= num <= 90.0):
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be between -90 and 90.",
+                hint=hint,
+            )
+        return num
+    if key == "location.lng":
+        num = _require_finite_float()
+        if not (-180.0 <= num <= 180.0):
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be between -180 and 180.",
+                hint=hint,
+            )
+        return num
+    if key == "location.radius_m":
+        num = _require_int()
+        if num < 1:
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be >= 1.",
+                hint=hint,
+            )
+        return num
+    if key == "defaults.min_fuel":
+        num = _require_finite_float()
+        if not (0.0 <= num <= 100.0):
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be between 0 and 100.",
+                hint=hint,
+            )
+        return num
+    if key == "defaults.window_min":
+        num = _require_int()
+        if num < 1:
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be >= 1.",
+                hint=hint,
+            )
+        return num
+    if key == "defaults.interval_sec":
+        num = _require_int()
+        if num < MIN_INTERVAL_SEC:
+            raise ConfigError(
+                f"Invalid config value for {key}: {num} must be >= {MIN_INTERVAL_SEC}.",
+                hint=hint,
+            )
+        return num
+    if key == "notify.channels":
+        return _normalize_channels(value)
+    default = get_value(DEFAULTS, key)
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise ConfigError(
+                f"Invalid config value for {key}: expected a boolean, got {value!r}.",
+                hint=hint,
+            )
+        return value
+    if isinstance(default, str):
+        if value is None:
+            return ""
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        if not isinstance(value, str):
+            raise ConfigError(
+                f"Invalid config value for {key}: expected a string, got {value!r}.",
+                hint=hint,
+            )
+        return value
+    return value
+
+
 def _merged(path: Path | None = None) -> dict:
     merged = copy.deepcopy(DEFAULTS)
 
-    def deep_update(base: dict, extra: dict) -> None:
+    def deep_update(base: dict, extra: dict, prefix: str = "") -> None:
         for name, value in extra.items():
-            if isinstance(value, dict) and isinstance(base.get(name), dict):
-                deep_update(base[name], value)
+            dotted = f"{prefix}{name}"
+            if isinstance(base.get(name), dict):
+                if not isinstance(value, dict):
+                    raise ConfigError(
+                        f"Invalid config section {dotted!r}: expected a table, got {value!r}.",
+                        hint="Fix the config file or delete it to start fresh "
+                        "(`teilauto config path` shows its location).",
+                    )
+                deep_update(base[name], value, f"{dotted}.")
             else:
                 base[name] = value
 
@@ -150,7 +336,7 @@ def _merged(path: Path | None = None) -> dict:
         if isinstance(default, bool):
             value = raw.strip().lower() in ("1", "true", "yes", "on")
         elif isinstance(default, list):
-            value = [part.strip() for part in raw.split(",") if part.strip()]
+            value = _split_list(raw)
         elif isinstance(default, float):
             value = _cast(key, raw, float)
         elif isinstance(default, int):
@@ -163,7 +349,7 @@ def _merged(path: Path | None = None) -> dict:
 
 def effective_config(path: Path | None = None) -> dict[str, object]:
     merged = _merged(path)
-    return {key: get_value(merged, key) for key in KNOWN_KEYS}
+    return {key: validate_value(key, get_value(merged, key)) for key in KNOWN_KEYS}
 
 
 @dataclass(frozen=True)
@@ -182,24 +368,17 @@ class Settings:
 
 
 def load_settings(path: Path | None = None) -> Settings:
-    merged = _merged(path)
-    channels = get_value(merged, "notify.channels")
-    if isinstance(channels, str):
-        channels = [channels]
+    effective = effective_config(path)
     return Settings(
-        lat=_cast("location.lat", get_value(merged, "location.lat"), float),
-        lng=_cast("location.lng", get_value(merged, "location.lng"), float),
-        radius_m=_cast("location.radius_m", get_value(merged, "location.radius_m"), int),
-        min_fuel=_cast("defaults.min_fuel", get_value(merged, "defaults.min_fuel"), float),
-        window_min=_cast("defaults.window_min", get_value(merged, "defaults.window_min"), int),
-        interval_sec=_cast(
-            "defaults.interval_sec", get_value(merged, "defaults.interval_sec"), int
-        ),
-        prov_id=_cast("api.prov_id", get_value(merged, "api.prov_id"), str),
-        channels=_cast("notify.channels", channels or (), tuple),
-        tg_chat_id=_cast(
-            "notify.telegram.chat_id", get_value(merged, "notify.telegram.chat_id") or "", str
-        ),
-        ntfy_topic=_cast("notify.ntfy.topic", get_value(merged, "notify.ntfy.topic") or "", str),
-        ntfy_server=_cast("notify.ntfy.server", get_value(merged, "notify.ntfy.server"), str),
+        lat=effective["location.lat"],
+        lng=effective["location.lng"],
+        radius_m=effective["location.radius_m"],
+        min_fuel=effective["defaults.min_fuel"],
+        window_min=effective["defaults.window_min"],
+        interval_sec=effective["defaults.interval_sec"],
+        prov_id=effective["api.prov_id"],
+        channels=tuple(effective["notify.channels"]),
+        tg_chat_id=effective["notify.telegram.chat_id"],
+        ntfy_topic=effective["notify.ntfy.topic"],
+        ntfy_server=effective["notify.ntfy.server"],
     )

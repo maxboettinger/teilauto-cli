@@ -4,6 +4,7 @@ import json
 
 import httpx
 
+from conftest import covering_proposals
 from teilauto.api.client import BASE_URL
 from teilauto.cli import cli
 
@@ -13,7 +14,9 @@ def _mock_search(respx_mock, poi_json, proposals_json):
         return_value=httpx.Response(200, json=poi_json)
     )
     respx_mock.get(f"{BASE_URL}/bookingproposals").mock(
-        return_value=httpx.Response(200, json=proposals_json)
+        side_effect=lambda request: httpx.Response(
+            200, json=covering_proposals(proposals_json, request)
+        )
     )
 
 
@@ -76,3 +79,13 @@ def test_price_unknown_hints_login(runner, isolated_config, respx_mock):
     assert result.exit_code == 0
     assert "unknown" in result.output
     assert "auth login" in result.output
+
+
+def test_cars_list_future_from_does_not_say_now(
+    runner, isolated_config, respx_mock, poi_json, proposals_json
+):
+    _mock_search(respx_mock, poi_json, proposals_json)
+    result = runner.invoke(cli, ["cars", "list", "--from", "tomorrow 08:00", "--for", "1h"])
+    assert result.exit_code == 0, result.output
+    assert "✓" in result.output
+    assert "✓ now" not in result.output

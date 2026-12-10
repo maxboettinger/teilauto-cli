@@ -133,3 +133,43 @@ def test_unknown_fuel_counts_as_zero(respx_mock):
     with CantamenClient() as client:
         assert find_cars(client, start=START, end=END, min_fuel=10, **HOME) == []
         assert len(find_cars(client, start=START, end=END, min_fuel=0, **HOME)) == 1
+
+
+def test_find_cars_requires_full_proposal_coverage(respx_mock):
+    poi = _poi(
+        [
+            _place(
+                "p1",
+                "Somewhere",
+                51.3456,
+                12.3822,
+                [_bookee(car_id) for car_id in ("late", "early", "full", "bad")],
+            )
+        ]
+    )
+    proposals = [
+        {
+            "bookeeId": "late",
+            "timeRange": {"start": "2026-07-12T10:01:00Z", "end": END.isoformat()},
+        },
+        {
+            "bookeeId": "early",
+            "timeRange": {"start": START.isoformat(), "end": "2026-07-12T10:29:00Z"},
+        },
+        {"bookeeId": "bad", "timeRange": {"start": "10:00", "end": END.isoformat()}},
+        {
+            "bookeeId": "full",
+            "timeRange": {"start": "2026-07-12T11:45:00+02:00", "end": END.isoformat()},
+        },
+    ]
+    _mock_routes(respx_mock, poi, proposals)
+    with CantamenClient() as client:
+        items = find_cars(client, start=START, end=END, only_available=True, **HOME)
+    assert [item.car.id for item in items] == ["full"]
+
+
+def test_find_cars_can_exclude_cars_without_coordinates(respx_mock):
+    poi = _poi([_place("p1", "Somewhere", None, None, [_bookee("nowhere")])])
+    _mock_routes(respx_mock, poi, [])
+    with CantamenClient() as client:
+        assert find_cars(client, start=START, end=END, require_coordinates=True, **HOME) == []

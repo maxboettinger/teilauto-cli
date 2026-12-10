@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 from teilauto.api.client import CantamenClient
-from teilauto.api.models import CITYFLITZER_TYPE, Car
+from teilauto.api.models import CITYFLITZER_TYPE, Car, parse_api_time
 from teilauto.core.geo import haversine_m
 
 
@@ -27,18 +27,30 @@ def find_cars(
     car_type: str | None = CITYFLITZER_TYPE,
     min_fuel: float = 0.0,
     only_available: bool = False,
+    require_coordinates: bool = False,
 ) -> list[CarAvailability]:
     """Merge car metadata (POI) with the bookability oracle (proposals).
 
     The API's own distance field is unreliable; distances are recomputed via
     haversine and cars outside radius_m are dropped. Cars without coordinates
-    are kept (distance unknown, sorted last); cars with unknown fuel are treated as 0%.
+    are kept by default (distance unknown, sorted last). Unknown fuel counts as 0%.
+    A proposal must cover the whole requested window.
     """
     cars = client.points_of_interest(lat=lat, lng=lng, radius_m=radius_m, start=start, end=end)
-    free_from_by_id = {
-        p.bookee_id: p.free_from
-        for p in client.booking_proposals(lat=lat, lng=lng, radius_m=radius_m, start=start, end=end)
-    }
+    proposals = client.booking_proposals(lat=lat, lng=lng, radius_m=radius_m, start=start, end=end)
+    # The request serializes to whole seconds.
+    checked_start = start.astimezone(timezone.utc).replace(microsecond=0)
+    checked_end = end.astimezone(timezone.utc).replace(microsecond=0)
+    free_from_by_id: dict[str, str | None] = {}
+    for proposal in proposals:
+        free_from = parse_api_time(proposal.free_from)
+        free_until = parse_api_time(proposal.free_until)
+        if (
+            free_from is not None
+            and free_until is not None
+            and free_from <= checked_start < checked_end <= free_until
+        ):
+            free_from_by_id[proposal.bookee_id] = proposal.free_from
     items: list[CarAvailability] = []
     for car in cars:
         # the API has spelled the type both "cityFlitzer" and "cityflitzer"
@@ -51,6 +63,8 @@ def find_cars(
             distance = round(haversine_m(lat, lng, car.lat, car.lng))
             if distance > radius_m:
                 continue
+        elif require_coordinates:
+            continue
         available = car.id in free_from_by_id
         if only_available and not available:
             continue

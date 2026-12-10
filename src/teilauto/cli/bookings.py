@@ -3,21 +3,44 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import rich_click as click
+from rich.markup import escape
 
-from teilauto.api.errors import TeilautoError
-from teilauto.api.models import Booking
-from teilauto.cli.options import json_option, resolve_window, window_options
+from teilauto.api.errors import AuthRequiredError, TeilautoError
+from teilauto.api.models import CITYFLITZER_TYPE, Booking
+from teilauto.cli.options import (
+    json_option,
+    resolve_window,
+    validate_window_seconds,
+    window_options,
+)
+from teilauto.core.timeparse import add_duration, parse_duration
 from teilauto.output.json_out import print_json
-from teilauto.output.render import bookings_table, console, kv_panel, local_time
+from teilauto.output.render import (
+    bookings_table,
+    console,
+    format_local,
+    kv_panel,
+    local_time_with_offset,
+    sanitize_text,
+)
+
+
+def _now_local() -> datetime:
+    return datetime.now().astimezone()
 
 
 def _is_past(booking: Booking) -> bool:
     if not booking.end:
         return False
+    text = booking.end.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
     try:
-        end = datetime.fromisoformat(booking.end.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(text)
     except ValueError:
         return False
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
     return end < datetime.now(timezone.utc)
 
 
@@ -61,8 +84,8 @@ def show_booking(app, booking_id, as_json) -> None:
             f"Booking {booking.id}",
             {
                 "car": booking.bookee_id or "—",
-                "from": local_time(booking.start),
-                "until": local_time(booking.end),
+                "from": local_time_with_offset(booking.start),
+                "until": local_time_with_offset(booking.end),
                 "state": booking.state or "—",
             },
         )
@@ -79,47 +102,87 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
     """Book CAR_ID for a time window. Asks for confirmation — this costs money."""
     if as_json and not yes:
         raise click.UsageError("--json is non-interactive; add --yes to confirm the booking.")
+    default_minutes = app.settings.window_min
     start, end = resolve_window(
-        start_text, duration_text, until_text, default_minutes=app.settings.window_min
+        start_text,
+        duration_text,
+        until_text,
+        default_minutes=default_minutes,
+        now=_now_local(),
     )
     with app.require_auth_client() as client:
-        car = client.get_car(car_id)
         if not as_json:
+            car = client.get_car(car_id)
             try:
                 price = client.price(car_id, start, end)
-                price_line = (
-                    f"{price.total:.2f} {price.currency}" if price.total is not None else "unknown"
-                )
+                if price.total is not None:
+                    currency = price.currency or ""
+                    price_line = f"{price.total:.2f} {currency}".strip()
+                else:
+                    price_line = "unknown"
+            except AuthRequiredError:
+                raise
             except TeilautoError:
                 price_line = "unknown"
+            is_cityflitzer = (car.car_type or "").casefold() == CITYFLITZER_TYPE.casefold()
+            estimate_label = "estimate (48 h cap)" if is_cityflitzer else "estimate"
             console.print(
                 kv_panel(
                     "Confirm booking",
                     {
                         "car": f"{car.name} ({car.plate or car.id})",
-                        "from": start.strftime("%Y-%m-%d %H:%M"),
-                        "until": end.strftime("%Y-%m-%d %H:%M"),
-                        "price": price_line,
+                        "from": format_local(start),
+                        "until": format_local(end),
+                        estimate_label: price_line,
                     },
                 )
             )
         if not yes:
             click.confirm("Book this car?", abort=True)
+            if start_text.strip().lower() == "now":
+                start = _now_local()
+                if until_text:
+                    validate_window_seconds(start, end)
+                else:
+                    try:
+                        duration = parse_duration(duration_text or f"{default_minutes}m")
+                        end = add_duration(start, duration)
+                    except (ValueError, OverflowError) as exc:
+                        raise click.BadParameter(str(exc)) from exc
+                    validate_window_seconds(start, end)
         booking = client.create_booking(car_id, start, end)
     if as_json:
         print_json(booking)
         return
-    console.print(f"[green]✓ Booked.[/green] Booking id: {booking.id}")
+    console.print(f"[green]✓ Booked.[/green] Booking id: {escape(sanitize_text(booking.id))}")
 
 
 @bookings.command("cancel")
 @click.argument("booking_id")
 @click.option("--yes", "-y", is_flag=True, help="Skip the confirmation prompt.")
+@json_option
 @click.pass_obj
-def cancel_booking(app, booking_id, yes) -> None:
+def cancel_booking(app, booking_id, yes, as_json) -> None:
     """Cancel a booking."""
-    if not yes:
-        click.confirm(f"Cancel booking {booking_id}?", abort=True)
+    if as_json and not yes:
+        raise click.UsageError("--json is non-interactive; add --yes to confirm cancellation.")
     with app.require_auth_client() as client:
+        if not yes:
+            booking = client.get_booking(booking_id)
+            console.print(
+                kv_panel(
+                    f"Cancel booking {booking.id}",
+                    {
+                        "car": booking.bookee_id or "—",
+                        "from": local_time_with_offset(booking.start),
+                        "until": local_time_with_offset(booking.end),
+                        "state": booking.state or "—",
+                    },
+                )
+            )
+            click.confirm(f"Cancel booking {booking_id}?", abort=True)
         client.cancel_booking(booking_id)
-    console.print(f"[green]✓ Booking {booking_id} cancelled.[/green]")
+    if as_json:
+        print_json({"id": booking_id, "cancelled": True})
+        return
+    console.print(f"[green]✓ Booking {escape(sanitize_text(booking_id))} cancelled.[/green]")

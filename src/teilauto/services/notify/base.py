@@ -26,9 +26,9 @@ def build_notifiers(settings: Settings) -> list[Notifier]:
                 raise ConfigError(
                     "Telegram channel is configured but bot token or chat_id is missing.",
                     hint=(
-                        "Set the token with `teilauto config set notify.telegram.bot_token "
-                        "<token>` and the chat with `teilauto config set "
-                        "notify.telegram.chat_id <id>`."
+                        "Set the token via `teilauto config set notify.telegram.bot_token` "
+                        "(hidden prompt) or `TEILAUTO_TG_BOT_TOKEN`, and the chat with "
+                        "`teilauto config set notify.telegram.chat_id <id>`."
                     ),
                 )
             notifiers.append(TelegramNotifier(token, settings.tg_chat_id))
@@ -56,3 +56,11 @@ def send_all(notifiers: Sequence[Notifier], title: str, message: str) -> list[st
         except Exception as exc:
             errors.append(f"{notifier.name}: {exc}")
     return errors
+
+
+def close_all(notifiers: Sequence[Notifier]) -> None:
+    """Close any notifier that holds an underlying HTTP client."""
+    for notifier in notifiers:
+        closer = getattr(notifier, "close", None)
+        if callable(closer):
+            closer()

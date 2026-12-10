@@ -1,15 +1,29 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from keyring.errors import NoKeyringError
 
 from teilauto.core import tokenstore as _tokenstore
 from teilauto.core.tokenstore import StoredToken
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def plain_words(output: str) -> str:
+    """Help output as lowercase words: ANSI colours and panel borders removed.
+
+    CI forces colour, so rich-click output carries escape codes between words.
+    """
+    text = _ANSI_RE.sub("", output).replace("│", " ")
+    return " ".join(text.lower().split())
 
 
 def load_fixture(name: str):
@@ -19,6 +33,16 @@ def load_fixture(name: str):
 @pytest.fixture
 def poi_json():
     return load_fixture("pointsofinterest.json")
+
+
+def covering_proposals(proposals: list[dict], request) -> list[dict]:
+    """Proposals whose timeRange covers the start/end the request asked for.
+
+    Mirrors the live API, which returns ranges covering the requested window.
+    """
+    start = request.url.params["start"]
+    end = request.url.params["end"]
+    return [{**p, "timeRange": {"start": start, "end": end}} for p in proposals]
 
 
 @pytest.fixture
@@ -48,13 +72,13 @@ def unavailabilities_json():
 
 class _NoKeyring:
     def set_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
     def get_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
     def delete_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
 
 @pytest.fixture
@@ -74,6 +98,6 @@ def isolated_config(tmp_path, monkeypatch):
 @pytest.fixture
 def logged_in(isolated_config):
     _tokenstore.save_token(
-        StoredToken(id="tok-abc123", expiry="2026-10-10T00:00:00.000Z", customer_id="cust-9")
+        StoredToken(id="tok-abc123", expiry="2099-10-10T00:00:00.000Z", customer_id="cust-9")
     )
     return isolated_config

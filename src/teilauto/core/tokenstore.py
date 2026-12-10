@@ -4,10 +4,13 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import keyring
+from keyring.errors import NoKeyringError, PasswordDeleteError
 
+from teilauto.api.errors import ConfigError
 from teilauto.core.config import config_dir
 
 SERVICE = "teilauto-cli"
@@ -22,6 +25,24 @@ class StoredToken:
     id: str
     expiry: str | None
     customer_id: str | None
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        """Return True if the token has a parseable expiry in the past."""
+        if not self.expiry or not isinstance(self.expiry, str):
+            return False
+        iso = self.expiry.strip()
+        if iso.endswith(("Z", "z")):
+            iso = iso[:-1] + "+00:00"
+        try:
+            exp = datetime.fromisoformat(iso)
+        except ValueError:
+            return False
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        ref = now if now is not None else datetime.now(timezone.utc)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=timezone.utc)
+        return exp <= ref
 
 
 def _secrets_file() -> Path:
@@ -42,7 +63,19 @@ def _file_read() -> dict:
     path = _secrets_file()
     if not path.is_file():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"Secrets file {path} is corrupt: {exc}",
+            hint=f"Delete {path} or run `teilauto auth logout` to reset it.",
+        ) from exc
+    if not isinstance(data, dict):
+        raise ConfigError(
+            f"Secrets file {path} is corrupt: expected a JSON object.",
+            hint=f"Delete {path} or run `teilauto auth logout` to reset it.",
+        )
+    return data
 
 
 def _file_write(data: dict) -> None:
@@ -58,6 +91,20 @@ def _file_write(data: dict) -> None:
         raise
     os.replace(tmp, path)
     path.chmod(0o600)  # os.replace preserves the tmp file's 0o600; keep as belt-and-braces
+
+
+def _file_delete_key(name: str) -> None:
+    path = _secrets_file()
+    if not path.is_file():
+        return
+    try:
+        data = _file_read()
+    except ConfigError:
+        path.unlink(missing_ok=True)
+        return
+    if name in data:
+        del data[name]
+        _file_write(data)
 
 
 def save_secret(name: str, value: str) -> None:
@@ -79,19 +126,41 @@ def load_secret(name: str) -> str | None:
             _warn_fallback()
     if value is not None:
         return value
-    return _file_read().get(name)
+    raw = _file_read().get(name)
+    if raw is not None and not isinstance(raw, str):
+        path = _secrets_file()
+        raise ConfigError(
+            f"Secrets file {path} is corrupt: entry {name!r} is not a string.",
+            hint=f"Delete {path} or run `teilauto auth logout` to reset it.",
+        )
+    return raw
 
 
 def delete_secret(name: str) -> None:
+    keyring_err: Exception | None = None
     try:
         keyring.delete_password(SERVICE, name)
-    except Exception:
+    except PasswordDeleteError as exc:
+        try:
+            still_present = keyring.get_password(SERVICE, name)
+        except NoKeyringError:
+            still_present = None
+        except Exception as check_exc:
+            keyring_err = check_exc
+        else:
+            if still_present is not None:
+                keyring_err = exc
+    except NoKeyringError:
         if _secrets_file().is_file():
             _warn_fallback()
-    data = _file_read()
-    if name in data:
-        del data[name]
-        _file_write(data)
+    except Exception as exc:
+        keyring_err = exc
+    _file_delete_key(name)
+    if keyring_err is not None:
+        raise ConfigError(
+            f"Failed to remove secret {name!r} from OS keyring: {keyring_err}",
+            hint="Unlock or fix your OS keyring and retry, or remove the entry manually.",
+        ) from keyring_err
 
 
 def save_token(token: StoredToken) -> None:
@@ -108,10 +177,28 @@ def load_token() -> StoredToken | None:
     raw = load_secret(TOKEN_KEY)
     if not raw:
         return None
-    data = json.loads(raw)
-    return StoredToken(
-        id=data["id"], expiry=data.get("expiry"), customer_id=data.get("customer_id")
-    )
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ConfigError(
+            f"Stored session token is corrupt (secrets file: {_secrets_file()}).",
+            hint="Run `teilauto auth logout` and then `teilauto auth login` to re-authenticate.",
+        ) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
+        raise ConfigError(
+            f"Stored session token is corrupt (secrets file: {_secrets_file()}).",
+            hint="Run `teilauto auth logout` and then `teilauto auth login` to re-authenticate.",
+        )
+    expiry = data.get("expiry")
+    customer_id = data.get("customer_id")
+    if (expiry is not None and not isinstance(expiry, str)) or (
+        customer_id is not None and not isinstance(customer_id, str)
+    ):
+        raise ConfigError(
+            f"Stored session token is corrupt (secrets file: {_secrets_file()}).",
+            hint="Run `teilauto auth logout` and then `teilauto auth login` to re-authenticate.",
+        )
+    return StoredToken(id=data["id"], expiry=expiry, customer_id=customer_id)
 
 
 def delete_token() -> None:

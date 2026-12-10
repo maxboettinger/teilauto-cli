@@ -5,7 +5,7 @@ import rich_click as click
 from teilauto.api.client import iso_utc
 from teilauto.cli.options import json_option, resolve_window, window_options
 from teilauto.output.json_out import print_json
-from teilauto.output.render import console, kv_panel
+from teilauto.output.render import console, format_local, kv_panel
 
 
 @click.command()
@@ -31,18 +31,22 @@ def price(app, car_id, start_text, duration_text, until_text, as_json) -> None:
             }
         )
         return
-    total = f"{result.total:.2f} {result.currency}" if result.total is not None else "unknown"
+    if result.total is not None:
+        currency = result.currency or ""
+        total = f"{result.total:.2f} {currency}".strip()
+    else:
+        total = "unknown"
     console.print(
         kv_panel(
             f"Price for car {car_id}",
             {
-                "from": start.strftime("%Y-%m-%d %H:%M"),
-                "until": end.strftime("%Y-%m-%d %H:%M"),
+                "from": format_local(start),
+                "until": format_local(end),
                 "total": total,
             },
         )
     )
-    if result.total is None and app.token is None:
+    if result.total is None and (app.token is None or app.token.is_expired()):
         console.print(
             "[dim]Price data may require a login — run `teilauto auth login` and retry.[/dim]"
         )

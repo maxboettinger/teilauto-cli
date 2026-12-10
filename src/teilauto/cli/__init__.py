@@ -4,13 +4,14 @@ import sys
 from dataclasses import dataclass, field
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.client import CantamenClient
 from teilauto.api.errors import AuthRequiredError, TeilautoError
 from teilauto.core import tokenstore
 from teilauto.core.config import Settings, load_settings
 from teilauto.core.tokenstore import StoredToken
-from teilauto.output.render import err_console
+from teilauto.output.render import err_console, sanitize_text
 
 click.rich_click.SHOW_ARGUMENTS = True
 
@@ -42,11 +43,14 @@ class AppContext:
 
     def client(self) -> CantamenClient:
         token = self.token
-        return CantamenClient(token_id=token.id if token else None, verbose=self.verbose)
+        token_id = token.id if (token is not None and not token.is_expired()) else None
+        return CantamenClient(token_id=token_id, verbose=self.verbose)
 
     def require_auth_client(self) -> CantamenClient:
         if self.token is None:
             raise AuthRequiredError()
+        if self.token.is_expired():
+            raise AuthRequiredError("Token expired.")
         return CantamenClient(token_id=self.token.id, verbose=self.verbose)
 
 
@@ -100,9 +104,11 @@ def main() -> None:
         exc.show()
         sys.exit(exc.exit_code)
     except TeilautoError as exc:
-        err_console.print(f"[red]Error:[/red] {exc}")
+        err_console.print(
+            f"[red]Error:[/red] {escape(sanitize_text(str(exc), allow_newline=True))}"
+        )
         if exc.hint:
-            err_console.print(f"[dim]{exc.hint}[/dim]")
+            err_console.print(f"[dim]{escape(sanitize_text(exc.hint, allow_newline=True))}[/dim]")
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
         err_console.print("\nStopped.")

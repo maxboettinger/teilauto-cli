@@ -1,13 +1,25 @@
 from __future__ import annotations
 
 import base64
+import math
 import sys
+import time
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from email.utils import parsedate_to_datetime
+from typing import Any, TypeVar
 
 import httpx
 
-from teilauto.api.errors import ApiError, AuthRequiredError, NotFoundError, RateLimitedError
+from teilauto.api.errors import (
+    AmbiguousBookingError,
+    ApiError,
+    AuthRequiredError,
+    InvalidTimeRangeError,
+    NotFoundError,
+    RateLimitedError,
+    TransientApiError,
+)
 from teilauto.api.models import (
     Booking,
     Car,
@@ -23,10 +35,55 @@ from teilauto.api.models import (
 API_KEY = "6b4d4759-8fd1-b25a-c099-09c2af9c70ce"
 BASE_URL = "https://de1.cantamen.de/casirest/v3"
 PROV_ID = "118"  # teilauto/CityFlitzer Mitteldeutschland
+T = TypeVar("T")
 
 
 def iso_utc(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    utc = dt.astimezone(timezone.utc).replace(microsecond=0)
+    return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _wire_window(start: datetime, end: datetime) -> dict[str, str]:
+    start_text, end_text = iso_utc(start), iso_utc(end)
+    if start_text >= end_text:
+        raise InvalidTimeRangeError("Window end must be after its start at whole-second precision.")
+    return {"start": start_text, "end": end_text}
+
+
+def _retry_after(header: str | None) -> float | None:
+    if not header:
+        return None
+    try:
+        seconds = float(header)
+    except TypeError:
+        return None
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(header)
+        except (ValueError, TypeError, OverflowError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _parse_object(data: Any, parse: Callable[[dict], T]) -> T:
+    if not isinstance(data, dict):
+        raise ApiError("Expected a JSON object in the API response.")
+    try:
+        return parse(data)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ApiError("Invalid fields in the API response.") from exc
+
+
+def _parse_objects(data: Any, parse: Callable[[list[dict]], T]) -> T:
+    if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+        raise ApiError("Expected a JSON array of objects in the API response.")
+    try:
+        return parse(data)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ApiError("Invalid fields in the API response.") from exc
 
 
 class CantamenClient:
@@ -41,6 +98,7 @@ class CantamenClient:
         timeout: float = 20.0,
         verbose: bool = False,
         retries: int = 2,
+        sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
         headers = {"x-api-key": api_key, "Accept": "application/json"}
         if token_id:
@@ -49,6 +107,7 @@ class CantamenClient:
         self._http = httpx.Client(base_url=base_url, headers=headers, timeout=timeout)
         self._verbose = verbose
         self._retries = retries
+        self._sleeper = sleeper
 
     def close(self) -> None:
         self._http.close()
@@ -62,13 +121,20 @@ class CantamenClient:
     def _request(
         self, method: str, path: str, *, params: dict | None = None, json: dict | None = None
     ) -> Any:
-        last_error: str = "no attempts made"
-        for _attempt in range(self._retries + 1):
+        attempts = 1 + max(0, self._retries) if method == "GET" else 1
+        is_booking = method == "POST" and path == "/bookings"
+        response_error = AmbiguousBookingError if is_booking else ApiError
+        last_error = ""
+        for attempt in range(attempts):
+            if attempt:
+                self._sleeper(0.5 * (2 * attempt - 1))
             try:
                 resp = self._http.request(method, path, params=params, json=json)
             except httpx.TransportError as exc:
                 last_error = f"network error: {exc}"
                 continue
+            except httpx.HTTPError as exc:
+                raise response_error(f"HTTP error: {exc}") from exc
             if self._verbose:
                 print(f"[http] {method} {path} -> {resp.status_code}", file=sys.stderr)
             if resp.status_code == 401:
@@ -76,16 +142,31 @@ class CantamenClient:
             if resp.status_code == 404:
                 raise NotFoundError(f"Not found: {path}")
             if resp.status_code == 429:
-                raise RateLimitedError("Rate limited by the API — slow down and retry later.")
+                raise RateLimitedError(
+                    "Rate limited by the API. Slow down and retry later.",
+                    retry_after=_retry_after(resp.headers.get("Retry-After")),
+                )
             if resp.status_code >= 500:
                 last_error = f"server error {resp.status_code}"
                 continue
             if resp.status_code >= 400:
+                if path == "/tokens":
+                    raise ApiError(f"Login failed (HTTP {resp.status_code}).")
                 raise ApiError(f"API error {resp.status_code}: {resp.text[:200]}")
+            if method == "DELETE":
+                if resp.status_code in (200, 202, 204):
+                    return None
+                raise ApiError(f"Unexpected cancellation status {resp.status_code}.")
+            if not resp.is_success:
+                raise response_error(f"Unexpected HTTP status {resp.status_code}.")
             if resp.status_code == 204 or not resp.content:
-                return None
-            return resp.json()
-        raise ApiError(f"Request failed after {self._retries + 1} attempts ({last_error}).")
+                raise response_error("Empty API response.")
+            try:
+                return resp.json()
+            except ValueError as exc:
+                raise response_error("Invalid JSON in the API response.") from exc
+        failure = TransientApiError if method == "GET" else response_error
+        raise failure(f"Request failed after {attempts} attempt(s) ({last_error}).")
 
     # -- read-only ---------------------------------------------------------
 
@@ -100,12 +181,11 @@ class CantamenClient:
                 "lat": lat,
                 "lng": lng,
                 "range": radius_m,
-                "start": iso_utc(start),
-                "end": iso_utc(end),
+                **_wire_window(start, end),
                 "sort": "distance",
             },
         )
-        return cars_from_poi(data or [])
+        return _parse_objects(data, cars_from_poi)
 
     def booking_proposals(
         self, *, lat: float, lng: float, radius_m: int, start: datetime, end: datetime
@@ -118,17 +198,16 @@ class CantamenClient:
                 "lat": lat,
                 "lng": lng,
                 "range": radius_m,
-                "start": iso_utc(start),
-                "end": iso_utc(end),
+                **_wire_window(start, end),
             },
         )
-        return [Proposal.from_api(item) for item in data or []]
+        return _parse_objects(data, lambda items: [Proposal.from_api(item) for item in items])
 
     def get_car(self, bookee_id: str) -> Car:
         data = self._request(
             "GET", f"/bookees/{bookee_id}", params={"expand": ["bookeeType", "place"]}
         )
-        return Car.from_bookee(data)
+        return _parse_object(data, Car.from_bookee)
 
     def unavailabilities(
         self, bookee_id: str, start: datetime, end: datetime
@@ -136,19 +215,19 @@ class CantamenClient:
         data = self._request(
             "GET",
             "/unavailabilities",
-            params={"bookeeId": bookee_id, "start": iso_utc(start), "end": iso_utc(end)},
+            params={"bookeeId": bookee_id, **_wire_window(start, end)},
         )
-        return [Unavailability.from_api(item) for item in data or []]
+        return _parse_objects(data, lambda items: [Unavailability.from_api(item) for item in items])
 
     def price(self, bookee_id: str, start: datetime, end: datetime) -> Price:
         data = self._request(
             "GET",
             "/prices",
-            params={"bookeeId": bookee_id, "start": iso_utc(start), "end": iso_utc(end)},
+            params={"bookeeId": bookee_id, **_wire_window(start, end)},
         )
         if isinstance(data, list):
-            data = data[0] if data else {}
-        return Price.from_api(data or {})
+            return _parse_objects(data, lambda items: Price.from_api(items[0] if items else {}))
+        return _parse_object(data, Price.from_api)
 
     # -- member actions ------------------------------------------------------
 
@@ -163,15 +242,15 @@ class CantamenClient:
                 "storeLogin": True,
             },
         )
-        return TokenInfo.from_api(data)
+        return _parse_object(data, TokenInfo.from_api)
 
     def list_bookings(self) -> list[Booking]:
         data = self._request("GET", "/bookings")
-        return [Booking.from_api(item) for item in data or []]
+        return _parse_objects(data, lambda items: [Booking.from_api(item) for item in items])
 
     def get_booking(self, booking_id: str) -> Booking:
         data = self._request("GET", f"/bookings/{booking_id}")
-        return Booking.from_api(data)
+        return _parse_object(data, Booking.from_api)
 
     def create_booking(self, bookee_id: str, start: datetime, end: datetime) -> Booking:
         data = self._request(
@@ -179,10 +258,13 @@ class CantamenClient:
             "/bookings",
             json={
                 "bookeeId": bookee_id,
-                "timeRange": {"start": iso_utc(start), "end": iso_utc(end)},
+                "timeRange": _wire_window(start, end),
             },
         )
-        return Booking.from_api(data)
+        try:
+            return _parse_object(data, Booking.from_api)
+        except ApiError as exc:
+            raise AmbiguousBookingError(str(exc)) from exc
 
     def cancel_booking(self, booking_id: str) -> None:
         self._request("DELETE", f"/bookings/{booking_id}")
