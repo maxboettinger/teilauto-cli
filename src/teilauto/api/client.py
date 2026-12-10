@@ -15,6 +15,7 @@ from teilauto.api.errors import (
     AmbiguousBookingError,
     ApiError,
     AuthRequiredError,
+    InvalidTimeRangeError,
     NotFoundError,
     RateLimitedError,
     TransientApiError,
@@ -38,7 +39,15 @@ T = TypeVar("T")
 
 
 def iso_utc(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    utc = dt.astimezone(timezone.utc).replace(microsecond=0)
+    return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _wire_window(start: datetime, end: datetime) -> dict[str, str]:
+    start_text, end_text = iso_utc(start), iso_utc(end)
+    if start_text >= end_text:
+        raise InvalidTimeRangeError("Window end must be after its start at whole-second precision.")
+    return {"start": start_text, "end": end_text}
 
 
 def _retry_after(header: str | None) -> float | None:
@@ -46,10 +55,12 @@ def _retry_after(header: str | None) -> float | None:
         return None
     try:
         seconds = float(header)
+    except TypeError:
+        return None
     except ValueError:
         try:
             when = parsedate_to_datetime(header)
-        except (ValueError, OverflowError):
+        except (ValueError, TypeError, OverflowError):
             return None
         if when.tzinfo is None:
             when = when.replace(tzinfo=timezone.utc)
@@ -128,7 +139,7 @@ class CantamenClient:
                 print(f"[http] {method} {path} -> {resp.status_code}", file=sys.stderr)
             if resp.status_code == 401:
                 raise AuthRequiredError()
-            if resp.status_code == 404 and not is_booking:
+            if resp.status_code == 404:
                 raise NotFoundError(f"Not found: {path}")
             if resp.status_code == 429:
                 raise RateLimitedError(
@@ -139,6 +150,8 @@ class CantamenClient:
                 last_error = f"server error {resp.status_code}"
                 continue
             if resp.status_code >= 400:
+                if path == "/tokens":
+                    raise ApiError(f"Login failed (HTTP {resp.status_code}).")
                 raise ApiError(f"API error {resp.status_code}: {resp.text[:200]}")
             if method == "DELETE":
                 if resp.status_code in (200, 202, 204):
@@ -168,8 +181,7 @@ class CantamenClient:
                 "lat": lat,
                 "lng": lng,
                 "range": radius_m,
-                "start": iso_utc(start),
-                "end": iso_utc(end),
+                **_wire_window(start, end),
                 "sort": "distance",
             },
         )
@@ -186,8 +198,7 @@ class CantamenClient:
                 "lat": lat,
                 "lng": lng,
                 "range": radius_m,
-                "start": iso_utc(start),
-                "end": iso_utc(end),
+                **_wire_window(start, end),
             },
         )
         return _parse_objects(data, lambda items: [Proposal.from_api(item) for item in items])
@@ -204,7 +215,7 @@ class CantamenClient:
         data = self._request(
             "GET",
             "/unavailabilities",
-            params={"bookeeId": bookee_id, "start": iso_utc(start), "end": iso_utc(end)},
+            params={"bookeeId": bookee_id, **_wire_window(start, end)},
         )
         return _parse_objects(data, lambda items: [Unavailability.from_api(item) for item in items])
 
@@ -212,7 +223,7 @@ class CantamenClient:
         data = self._request(
             "GET",
             "/prices",
-            params={"bookeeId": bookee_id, "start": iso_utc(start), "end": iso_utc(end)},
+            params={"bookeeId": bookee_id, **_wire_window(start, end)},
         )
         if isinstance(data, list):
             return _parse_objects(data, lambda items: Price.from_api(items[0] if items else {}))
@@ -247,7 +258,7 @@ class CantamenClient:
             "/bookings",
             json={
                 "bookeeId": bookee_id,
-                "timeRange": {"start": iso_utc(start), "end": iso_utc(end)},
+                "timeRange": _wire_window(start, end),
             },
         )
         try:

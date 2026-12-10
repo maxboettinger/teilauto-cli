@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 
 from conftest import covering_proposals
 from teilauto.api.client import BASE_URL, iso_utc
-from teilauto.api.errors import AuthRequiredError
-from teilauto.cli import cli
+from teilauto.api.errors import AuthRequiredError, NotFoundError
+from teilauto.cli import cli, main
+from teilauto.core import tokenstore
 from teilauto.core.timeparse import parse_time
 
 
@@ -122,8 +125,8 @@ def test_autobook_until_in_past_fails_without_polling(
 ):
     proposals = _mock_search(respx_mock, poi_json, proposals_json)
     result = runner.invoke(cli, ["autobook", "--until", "2020-01-01T10:00:00", "--yes"])
-    assert result.exception.exit_code == 1
-    assert "no successful poll" in str(result.exception).lower()
+    assert result.exit_code == 1
+    assert "no successful poll" in result.stderr.lower()
     assert not proposals.called
     assert not respx_mock.calls
 
@@ -306,15 +309,42 @@ def test_autobook_never_sends_zero_length_wire_window(
     assert result.exception.exit_code == 2
 
 
-def test_autobook_distance_order_and_attempt_cap_across_reappearances(
+def test_autobook_does_not_poll_when_until_is_in_current_wire_second(
     runner, logged_in, respx_mock, poi_json, proposals_json, clock
+):
+    _mock_search(respx_mock, poi_json, proposals_json)
+    result = runner.invoke(
+        cli, ["autobook", "--yes", "--json", "--until", clock.after(0.5).isoformat()]
+    )
+    assert not respx_mock.calls
+    assert json.loads(result.stdout)["status"] == "error"
+    assert result.exception.exit_code == 1
+
+
+def test_autobook_duration_is_elapsed_time_across_dst(
+    runner, logged_in, respx_mock, poi_json, proposals_json, clock
+):
+    clock.now = datetime(2026, 3, 29, 1, 45, tzinfo=ZoneInfo("Europe/Berlin"))
+    _mock_search(respx_mock, poi_json, proposals_json)
+    post = respx_mock.post(f"{BASE_URL}/bookings").respond(201, json={"id": "b-1"})
+    result = runner.invoke(cli, ["autobook", "--yes", "--json", "--for", "2h"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(post.calls.last.request.content)["timeRange"] == {
+        "start": "2026-03-29T00:45:00.000Z",
+        "end": "2026-03-29T02:45:00.000Z",
+    }
+
+
+@pytest.mark.parametrize("first_status", [409, 502])
+def test_autobook_distance_order_and_attempt_cap_across_reappearances(
+    runner, logged_in, respx_mock, poi_json, proposals_json, clock, first_status
 ):
     near = poi_json[0]["places"][0]
     far = near | {
         "geoCoordinate": {"latitude": 51.347, "longitude": 12.383},
         "bookees": [near["bookees"].pop()],
     }
-    poi_json[0]["places"].append(far)
+    poi_json[0]["places"].insert(0, far)
     polls = iter([["111"], ["111", "222"], [], ["111"], [], ["111", "222"]])
     proposals = _mock_search(respx_mock, poi_json, proposals_json)
 
@@ -323,7 +353,9 @@ def test_autobook_distance_order_and_attempt_cap_across_reappearances(
         return httpx.Response(200, json=covering_proposals(entries, request))
 
     proposals.side_effect = fetch
-    post = respx_mock.post(f"{BASE_URL}/bookings").respond(409)
+    post = respx_mock.post(f"{BASE_URL}/bookings").mock(
+        side_effect=[httpx.Response(first_status)] + [httpx.Response(409) for _ in range(5)]
+    )
     result = runner.invoke(
         cli, ["autobook", "--yes", "--json", "--deadline", clock.after(610).isoformat()]
     )
@@ -335,6 +367,7 @@ def test_autobook_distance_order_and_attempt_cap_across_reappearances(
         "111",
         "222",
     ]
+    assert respx_mock.get(f"{BASE_URL}/bookings").call_count == (2 if first_status == 502 else 1)
 
 
 def test_autobook_stops_after_post_rate_limit_and_keeps_attempts(
@@ -361,7 +394,7 @@ def test_autobook_reports_failed_polling_at_cutoff(
         cli, ["autobook", "--yes", "--json", "--deadline", clock.after(20).isoformat()]
     )
     assert proposals.call_count == 1
-    assert clock.sleeps == [20]
+    assert clock.sleeps == []
     assert result.exception.exit_code == 1
     assert "no successful poll before the deadline" in str(result.exception).lower()
 
@@ -377,6 +410,45 @@ def test_autobook_notifies_on_expired_login(
     )
     result = runner.invoke(cli, ["autobook", "--yes", "--json"])
     assert isinstance(result.exception, AuthRequiredError)
+    assert notices[-1] == "Autobook stopped: login expired"
+
+
+@pytest.mark.parametrize("expires_during_poll", [False, True])
+def test_autobook_stops_when_stored_token_expires(
+    runner, logged_in, respx_mock, poi_json, proposals_json, clock, monkeypatch, expires_during_poll
+):
+    clock.now = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    tokenstore.save_token(tokenstore.StoredToken("token", clock.after(5).isoformat(), None))
+    proposals = _mock_search(respx_mock, poi_json, proposals_json)
+
+    def fetch(request):
+        if expires_during_poll:
+            clock.advance(5)
+        matches = proposals_json if expires_during_poll else []
+        return httpx.Response(200, json=covering_proposals(matches, request))
+
+    proposals.side_effect = fetch
+    post = respx_mock.post(f"{BASE_URL}/bookings").respond(201, json={"id": "too late"})
+    notices = []
+    monkeypatch.setattr(
+        "teilauto.cli.autobook.send_all", lambda _, title, body: notices.append(title) or []
+    )
+    result = runner.invoke(
+        cli,
+        [
+            "autobook",
+            "--yes",
+            "--json",
+            "--interval",
+            "15",
+            "--deadline",
+            clock.after(40).isoformat(),
+        ],
+    )
+    assert proposals.call_count == 1
+    assert not post.called
+    assert isinstance(result.exception, AuthRequiredError)
+    assert str(result.exception) == "Token expired."
     assert notices[-1] == "Autobook stopped: login expired"
 
 
@@ -397,7 +469,7 @@ def test_autobook_shows_resolved_dates_in_confirmation(runner, logged_in, clock,
     )
     for hhmm in ("18:00", "17:00"):
         resolved = parse_time(hhmm, now=clock.now.astimezone())
-        assert resolved.strftime("%A %Y-%m-%d %H:%M %z") in result.stdout
+        assert f"{resolved:%A %Y-%m-%d %H:%M} {resolved.isoformat()[-6:]}" in result.stdout
     assert result.stdout.count("(tomorrow)") == 2
     assert "existing bookings" in result.stdout
 
@@ -437,11 +509,43 @@ def test_autobook_emits_booking_before_notification(
     assert json.loads(result.stdout)["booking"]["id"] == "b-1"
 
 
+@pytest.mark.parametrize("interrupt_notification", [False, True])
+def test_autobook_prints_unknown_outcome_before_notification(
+    logged_in, respx_mock, poi_json, proposals_json, monkeypatch, capsys, interrupt_notification
+):
+    poi_json[0]["places"][0]["bookees"][0]["displayName"] = "VW Polo [/car-name]"
+    _mock_search(respx_mock, poi_json, proposals_json)
+    respx_mock.get(f"{BASE_URL}/bookings").mock(
+        side_effect=[httpx.Response(200, json=[]), httpx.Response(403)]
+    )
+    respx_mock.post(f"{BASE_URL}/bookings").respond(502)
+    monkeypatch.setattr(sys, "argv", ["teilauto", "autobook", "--yes"])
+    terminal_before_notification = []
+
+    def interrupt(_, title, body):
+        if title == "Autobook stopped":
+            terminal_before_notification.append(capsys.readouterr().err)
+            if interrupt_notification:
+                raise KeyboardInterrupt
+        return []
+
+    monkeypatch.setattr("teilauto.cli.autobook.send_all", interrupt)
+    with pytest.raises(SystemExit) as raised:
+        main()
+    assert raised.value.code == (130 if interrupt_notification else 1)
+    (before_notification,) = terminal_before_notification
+    assert "Booking outcome unknown for VW Polo [/car-name]" in before_notification
+    assert "The booking may exist." in before_notification
+    assert "Booking outcome unknown" not in capsys.readouterr().err
+
+
 def test_autobook_requires_explicit_override_for_existing_booking(
     runner, logged_in, respx_mock, poi_json, proposals_json, bookings_json
 ):
     proposals = _mock_search(respx_mock, poi_json, proposals_json)
-    respx_mock.get(f"{BASE_URL}/bookings").respond(200, json=bookings_json)
+    preflight = respx_mock.get(f"{BASE_URL}/bookings").mock(
+        side_effect=[httpx.Response(200, json=bookings_json), httpx.Response(403)]
+    )
     post = respx_mock.post(f"{BASE_URL}/bookings").respond(201, json={"id": "b-2"})
     result = runner.invoke(cli, ["autobook", "--yes"])
     assert result.exception.exit_code == 1
@@ -450,7 +554,20 @@ def test_autobook_requires_explicit_override_for_existing_booking(
     assert not post.called
     override = runner.invoke(cli, ["autobook", "--yes", "--allow-existing", "--json"])
     assert override.exit_code == 0, override.output
+    assert preflight.call_count == 1
     assert post.call_count == 1
+
+
+def test_autobook_unknown_car_stops_without_reconciliation(
+    runner, logged_in, respx_mock, poi_json, proposals_json, clock
+):
+    _mock_search(respx_mock, poi_json, proposals_json)
+    post = respx_mock.post(f"{BASE_URL}/bookings").respond(404)
+    result = runner.invoke(cli, ["autobook", "--yes", "--deadline", clock.after(10).isoformat()])
+    assert isinstance(result.exception, NotFoundError)
+    assert result.exception.exit_code == 4
+    assert post.call_count == 1
+    assert respx_mock.get(f"{BASE_URL}/bookings").call_count == 1
 
 
 def test_autobook_excludes_cancelled_bookings_from_preflight(
@@ -500,3 +617,28 @@ def test_autobook_cannot_book_car_without_coordinates(
     assert not post.called
     assert json.loads(result.stdout)["status"] == "no_match"
     assert result.exception.exit_code == 2
+
+
+@pytest.mark.parametrize("abort_confirmation", [False, True])
+def test_autobook_closes_notifiers(
+    runner, isolated_config, respx_mock, poi_json, proposals_json, monkeypatch, abort_confirmation
+):
+    class Notifier:
+        name = "test"
+        closed = False
+
+        def send(self, title, message):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    notifier = Notifier()
+    _mock_search(respx_mock, poi_json, proposals_json)
+    monkeypatch.setattr("teilauto.cli.autobook.build_notifiers", lambda settings: [notifier])
+    args = ["autobook", "--dry-run"]
+    if not abort_confirmation:
+        args.append("--yes")
+    result = runner.invoke(cli, args, input="n\n")
+    assert result.exit_code == int(abort_confirmation), result.output
+    assert notifier.closed

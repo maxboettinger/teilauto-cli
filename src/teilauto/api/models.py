@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -16,6 +17,16 @@ def parse_api_time(value: str | None) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def _optional_float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 @dataclass(frozen=True)
@@ -37,10 +48,10 @@ class Car:
             id=str(bookee["id"]),
             name=bookee.get("displayName") or bookee.get("name") or "?",
             plate=bookee.get("licenseNumber"),
-            fuel=bookee.get("fuelLevel"),
+            fuel=_optional_float(bookee.get("fuelLevel")),
             car_type=(bookee.get("bookeeType") or {}).get("name"),
-            lat=coord.get("latitude"),
-            lng=coord.get("longitude"),
+            lat=_optional_float(coord.get("latitude")),
+            lng=_optional_float(coord.get("longitude")),
             address=place.get("name"),
         )
 

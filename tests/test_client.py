@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 
-from teilauto.api.client import BASE_URL, CantamenClient, iso_utc
+from teilauto.api.client import BASE_URL, CantamenClient, _retry_after, iso_utc
 from teilauto.api.errors import (
     AmbiguousBookingError,
     ApiError,
@@ -21,6 +21,10 @@ END = datetime(2026, 7, 12, 10, 30, tzinfo=timezone.utc)
 
 def test_iso_utc_formats_z():
     assert iso_utc(START) == "2026-07-12T10:00:00.000Z"
+
+
+def test_iso_utc_pads_year_for_time_range_comparison():
+    assert iso_utc(START.replace(year=999)) == "0999-07-12T10:00:00.000Z"
 
 
 def test_points_of_interest_parses_cars(respx_mock, poi_json):
@@ -163,13 +167,54 @@ def test_create_booking_ambiguous_without_reposting(respx_mock, reply):
     assert route.call_count == 1
 
 
-@pytest.mark.parametrize("status", [400, 404, 409, 422])
+@pytest.mark.parametrize("status", [400, 409, 422])
 def test_create_booking_clear_rejection(respx_mock, status):
     route = respx_mock.post(f"{BASE_URL}/bookings").respond(status)
     with CantamenClient() as client, pytest.raises(ApiError) as raised:
         client.create_booking("111", START, END)
     assert type(raised.value) is ApiError
     assert route.call_count == 1
+
+
+def test_create_booking_unknown_car_raises_not_found(respx_mock):
+    route = respx_mock.post(f"{BASE_URL}/bookings").respond(404)
+    with CantamenClient() as client, pytest.raises(NotFoundError) as raised:
+        client.create_booking("111", START, END)
+    assert raised.value.exit_code == 4
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize("status", [400, 403, 422])
+def test_login_rejections_do_not_include_echoed_credentials(respx_mock, status):
+    def echo_credentials(request):
+        return httpx.Response(status, content=request.content)
+
+    respx_mock.post(f"{BASE_URL}/tokens").mock(side_effect=echo_credentials)
+    with CantamenClient() as client, pytest.raises(ApiError) as raised:
+        client.login("driver@example.test", "example-password")
+    assert str(status) in str(raised.value)
+    assert "driver@example.test" not in str(raised.value)
+    assert "example-password" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["points_of_interest", "booking_proposals", "unavailabilities", "price", "create_booking"],
+)
+@pytest.mark.parametrize("end_offset", [-1, 0, 100000])
+def test_request_rejects_non_increasing_wire_window(respx_mock, method, end_offset):
+    start = START.replace(microsecond=1)
+    end = start + timedelta(microseconds=end_offset)
+    location = {"lat": 51.34, "lng": 12.38, "radius_m": 500}
+    params = (
+        location if method in ("points_of_interest", "booking_proposals") else {"bookee_id": "111"}
+    )
+    body = {"id": "unexpected"} if method in ("price", "create_booking") else []
+    respx_mock.route().respond(200, json=body)
+    with CantamenClient() as client, pytest.raises(ValueError) as raised:
+        getattr(client, method)(**params, start=start, end=end)
+    assert raised.value.exit_code == 2
+    assert not respx_mock.calls
 
 
 @pytest.mark.parametrize("reply", [httpx.ReadTimeout("response lost"), httpx.Response(502)])
@@ -233,6 +278,25 @@ def test_rate_limit_retry_after(respx_mock, header, seconds):
         client.create_booking("111", START, END)
     assert raised.value.retry_after == seconds
     assert route.call_count == 1
+
+
+def test_rate_limit_retry_after_http_date(respx_mock, monkeypatch):
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return START.astimezone(tz)
+
+    monkeypatch.setattr("teilauto.api.client.datetime", FrozenDatetime)
+    respx_mock.get(f"{BASE_URL}/bookings").respond(
+        429, headers={"Retry-After": "Sun, 12 Jul 2026 10:01:30 GMT"}
+    )
+    with CantamenClient() as client, pytest.raises(RateLimitedError) as raised:
+        client.list_bookings()
+    assert raised.value.retry_after == 90
+
+
+def test_retry_after_ignores_wrong_type():
+    assert _retry_after(object()) is None
 
 
 def test_get_retry_waits_between_attempts(respx_mock):
