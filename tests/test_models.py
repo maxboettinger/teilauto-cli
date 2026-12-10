@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from teilauto.api.errors import (
     ApiError,
     AuthRequiredError,
@@ -48,6 +50,7 @@ def test_proposal_from_api(proposals_json):
     p = Proposal.from_api(proposals_json[0])
     assert p.bookee_id == "111"
     assert p.free_from == "2026-07-12T10:00:00.000Z"
+    assert p.free_until == "2026-07-12T10:30:00.000Z"
 
 
 def test_price_sums_gross_items(prices_json):
@@ -112,3 +115,9 @@ def test_price_parses_live_price_incl_items():
     )
     assert price.total == 60.00
     assert price.currency == "EUR"
+
+
+@pytest.mark.parametrize("value", [None, "", " ", False, [], {}])
+def test_booking_id_must_be_usable(value):
+    with pytest.raises(ApiError, match="booking ID"):
+        Booking.from_api({"id": value})

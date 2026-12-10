@@ -1,8 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
+
+from teilauto.api.errors import ApiError
 
 CITYFLITZER_TYPE = "cityFlitzer"
+
+
+def parse_api_time(value: str | None) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 @dataclass(frozen=True)
@@ -47,12 +60,15 @@ def cars_from_poi(poi: list[dict]) -> list[Car]:
 class Proposal:
     bookee_id: str
     free_from: str | None
+    free_until: str | None = None
 
     @classmethod
     def from_api(cls, data: dict) -> Proposal:
+        time_range = data.get("timeRange") or {}
         return cls(
             bookee_id=str(data.get("bookeeId")),
-            free_from=(data.get("timeRange") or {}).get("start"),
+            free_from=time_range.get("start"),
+            free_until=time_range.get("end"),
         )
 
 
@@ -99,10 +115,13 @@ class Booking:
 
     @classmethod
     def from_api(cls, data: dict) -> Booking:
+        booking_id = data.get("id")
+        if type(booking_id) not in (str, int) or not str(booking_id).strip():
+            raise ApiError("Response did not contain a usable booking ID.")
         time_range = data.get("timeRange") or {}
         bookee_id = data.get("bookeeId")
         return cls(
-            id=str(data.get("id")),
+            id=str(booking_id),
             bookee_id=str(bookee_id) if bookee_id is not None else None,
             start=time_range.get("start"),
             end=time_range.get("end"),
