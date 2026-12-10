@@ -38,7 +38,7 @@ teilauto bookings create 111 --for 1h       # book the VW Polo for an hour
 ┏━━━━━┳━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
 ┃ ID  ┃ Name    ┃ Plate     ┃ Fuel ┃ Distance ┃ Address                 ┃ Available ┃
 ┡━━━━━╇━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━┩
-│ 111 │ VW Polo │ L-TA 1111 │ 80%  │ 62 m     │ Willy-Brandt-Platz 7    │ ✓ now     │
+│ 111 │ VW Polo │ L-TA 1111 │ 80%  │ 62 m     │ Willy-Brandt-Platz 7    │ ✓         │
 │ 222 │ VW Golf │ L-TA 2222 │ 20%  │ 62 m     │ Willy-Brandt-Platz 7    │ ✗         │
 └─────┴─────────┴───────────┴──────┴──────────┴─────────────────────────┴───────────┘
 ```
@@ -54,19 +54,29 @@ teilauto autobook --radius 800 --deadline 18:00
 
 What it does:
 
-1. Prints the criteria (location, booking window, min fuel, deadline) and
-   asks you to confirm — skip with `--yes` (required if you also pass `--json`,
-   since JSON mode can't prompt).
-2. Polls `cars list` every `--interval` seconds (120s by default) for cars
-   newly available in your window.
-3. Books the first match, notifies you, and exits immediately.
-   If a booking attempt fails (someone beat you to it), that car is retried up
-   to 3 times before autobook gives up on it and moves on.
-4. Give up early with `--until` (also usable as the booking's fixed end time)
-   or `--deadline` — autobook exits with code 2 once the deadline passes with
-   nothing booked.
-5. `--dry-run` does everything except the actual booking (no login required)
-   — use it to sanity-check your criteria first.
+1. Prints the criteria (location, booking window, min fuel, the resolved
+   deadline with its date) and asks you to confirm. Skip with `--yes`
+   (required if you also pass `--json`, since JSON mode can't prompt).
+2. Refuses to start if you already have an upcoming booking (override with
+   `--allow-existing`) or if another autobook is running on this machine.
+3. Polls `cars list` every `--interval` seconds (120 s by default, at least
+   15 s) for available cars with coordinates inside your radius.
+4. Books the closest match and exits. The booked window lies inside the
+   window it just checked. A car whose booking fails (someone beat you to it)
+   is tried at most 3 times in total. A rate limit (HTTP 429) pauses
+   booking for the time the API asks for.
+5. Sends each booking request once and never repeats it. If the answer is
+   unclear (timeout, server error), autobook looks at your bookings: a
+   booking for that car counts as success; if none exists it moves on; if
+   the check also fails it stops with exit code 1 (`--json` status
+   `unknown`), so check the app.
+6. Never books after `--deadline` or `--until`. When the cutoff passes with
+   nothing booked it exits with code 2 (`no_match`), or code 1 (`error`) if
+   not a single poll succeeded.
+7. Prints the result first, then notifies you. A login that expires during
+   the run is reported through your notification channels before exit 3.
+8. `--dry-run` does everything except the actual booking (no login required,
+   no lock, no existing-booking check). Use it to check your criteria first.
 
 **About the booking window:** CityFlitzer bills actual usage — the first
 started hour in full, then 15-minute steps, plus kilometers — and the booked
@@ -87,7 +97,7 @@ whichever channels you enable.
 **Telegram** — create a bot with [@BotFather](https://t.me/BotFather), then:
 
 ```bash
-teilauto config set notify.telegram.bot_token 123456:ABC-your-bot-token   # stored in OS keyring
+teilauto config set notify.telegram.bot_token                            # prompts hidden; stored in OS keyring
 teilauto config set notify.telegram.chat_id 987654321                    # your chat/user id
 teilauto config set notify.channels telegram
 ```
@@ -99,6 +109,8 @@ then:
 teilauto config set notify.ntfy.topic my-teilauto-alerts
 teilauto config set notify.channels telegram,ntfy   # comma-separated to use both
 ```
+
+Turn all notifications off with `teilauto config set notify.channels ""`.
 
 Verify either (or both) with:
 
@@ -119,13 +131,19 @@ teilauto notify test
 | `teilauto bookings list` | Your bookings (upcoming only by default). |
 | `teilauto bookings show BOOKING_ID` | One booking in detail. |
 | `teilauto bookings create CAR_ID` | Book a car for a time window (asks for confirmation; skip with `--yes`, required if you also pass `--json`). |
-| `teilauto bookings cancel BOOKING_ID` | Cancel a booking. |
+| `teilauto bookings cancel BOOKING_ID` | Show the booking and cancel it after confirmation (`--json` requires `--yes`). |
 | `teilauto watch` | Poll for newly available cars and notify — never books. |
 | `teilauto autobook` | Poll and book the first match automatically. |
 | `teilauto notify test` | Send a test message through every configured channel. |
 | `teilauto config list/get/set/unset/path` | Inspect and edit configuration. |
 
 Every command and group supports `-h`/`--help` for its full option list.
+
+**Times:** `--from`, `--until` and `--deadline` accept `now`, `14:30`,
+`today 14:30`, `tomorrow 09:00` or ISO-8601. A bare `--until 10:00` falls on
+the day of `--from` (the next day if it is not after `--from`). On DST change
+days, a local time that doesn't exist or occurs twice is rejected; add an
+offset instead, e.g. `2027-10-31T02:30+01:00`.
 
 ## Configuration
 
@@ -142,7 +160,7 @@ then environment overrides:
 | `location.radius_m` | `500` | Default search radius in metres. |
 | `defaults.min_fuel` | `0.0` | Default minimum fuel level (%) filter. |
 | `defaults.window_min` | `30` | Default booking/search window length in minutes. |
-| `defaults.interval_sec` | `120` | Default poll interval for `watch`/`autobook`, in seconds. |
+| `defaults.interval_sec` | `120` | Default poll interval for `watch`/`autobook`, in seconds (minimum 15). |
 | `api.prov_id` | `'118'` | Cantamen provider id (teilauto Mitteldeutschland). |
 | `notify.channels` | `[]` | Active notification channels: `telegram`, `ntfy`, or both. |
 | `notify.telegram.chat_id` | `''` | Telegram chat/user id to message. |
@@ -158,7 +176,8 @@ e.g. `TEILAUTO_LOCATION_RADIUS_M=800`. Two extra env vars exist outside the
 config-key scheme: `TEILAUTO_TOKEN` (override the session token) and
 `TEILAUTO_TG_BOT_TOKEN` (override the Telegram bot token), plus
 `TEILAUTO_CONFIG_DIR` to point the whole config directory somewhere else
-(handy for tests or multiple profiles).
+(handy for tests). Keyring secrets are global, so this is not a way to
+use several accounts on one machine.
 
 **Secrets** (session token, Telegram bot token) are stored in this order:
 OS keyring first; if no keyring is available, a `secrets.json` file in the
@@ -180,7 +199,7 @@ Exit codes are stable and meant for scripting:
 | Code | Meaning |
 | --- | --- |
 | `0` | Success. |
-| `1` | Generic error (config problem, API error, aborted confirmation). |
+| `1` | Generic error (config problem, API error, aborted confirmation, unclear booking outcome, another autobook running). |
 | `2` | Usage error, or no matching car found (`autobook` deadline reached). |
 | `3` | Authentication required — not logged in or token expired. |
 | `4` | Requested resource not found (e.g. unknown booking id). |
