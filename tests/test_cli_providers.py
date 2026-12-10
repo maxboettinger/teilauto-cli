@@ -71,3 +71,12 @@ def test_providers_list_empty(runner, isolated_config, respx_mock):
     result = runner.invoke(cli, ["providers", "list"])
     assert result.exit_code == 0, result.output
     assert "No login-eligible operators" in result.output
+
+
+def test_providers_list_renders_markup_in_names_literally(runner, isolated_config, respx_mock):
+    respx_mock.get(f"{BASE_URL}/providers").mock(
+        return_value=httpx.Response(200, json=[{"id": "7", "abbrev": "X", "name": "[red]Y[/red]"}])
+    )
+    result = runner.invoke(cli, ["providers", "list"])
+    assert result.exit_code == 0, result.output
+    assert "[red]Y[/red]" in result.output

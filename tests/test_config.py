@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from teilauto.api.errors import ConfigError
 from teilauto.core import config as cfg
 
 
@@ -204,3 +205,17 @@ def test_effective_config_rejects_nan(config_home):
     (config_home / "config.toml").write_text("[defaults]\nmin_fuel = nan\n", encoding="utf-8")
     with pytest.raises(ConfigError, match=r"defaults\.min_fuel"):
         cfg.effective_config()
+
+
+def test_default_api_key_and_prov_id_come_from_the_client(config_home):
+    from teilauto.api.client import API_KEY, PROV_ID
+
+    s = cfg.load_settings()
+    assert (s.api_key, s.prov_id) == (API_KEY, PROV_ID)
+
+
+@pytest.mark.parametrize("key", ["api.key", "api.prov_id"])
+def test_empty_api_values_are_rejected(config_home, monkeypatch, key):
+    monkeypatch.setenv("TEILAUTO_" + key.replace(".", "_").upper(), "  ")
+    with pytest.raises(ConfigError, match="must not be empty"):
+        cfg.load_settings()
