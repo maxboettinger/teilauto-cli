@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `auth logout` reports a failed keyring delete and a still-set
   `TEILAUTO_TOKEN`; a corrupt `secrets.json` gives a clear error and logout
   can reset it.
-- `auth login` reports a wrong password as "Invalid email or password".
+- `auth login` reports a wrong password as "Invalid login or password".
 - `bookings list` no longer crashes on timestamps without an offset.
 - Future local times use the system zone's offset for that date: in winter,
   `--from 2027-07-01T10:00` booked 11:00 local summer time.
@@ -64,6 +64,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `teilauto providers list`: the operators you can log in to (id, abbrev,
+  name), with the configured `api.prov_id` marked. It asks only for
+  `action=CUSTOMER_LOGIN` operators, because picking a bookable but not
+  login-eligible operator makes login impossible.
+- Other operators: with `api.prov_id` set to anything but `118`, requests use
+  the "Carsharing Deutschland" app key, which allows login for 53 operators,
+  including every teilauto region. Operator `118` keeps the website key,
+  because the backend hides CityFlitzers from the other key.
+- Config key `api.key` (env: `TEILAUTO_API_KEY`) overrides the app-level
+  `x-api-key`.
 - `teilauto bills list` and `bills download`: bill summaries with the
   accumulated total per currency, a `--year` filter, and download of the
   itemized bill PDF (`billDocument`, inline base64 or a reference URL).
@@ -75,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `auth login` prompts for "Email or customer number", because regional
+  operators often use the customer number (Kundennummer) as the login.
 - Input validation: `--interval` and `defaults.interval_sec` are at least
   15 s; coordinates, radius, fuel, window and durations are range-checked.
 - `autobook` prints its result before sending notifications and notifies

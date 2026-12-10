@@ -3,12 +3,14 @@ from __future__ import annotations
 import copy
 import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import platformdirs
 import tomli_w
 
+from teilauto.api.client import PROV_ID, default_api_key
 from teilauto.api.errors import ConfigError
 
 try:
@@ -22,7 +24,7 @@ VALID_CHANNELS: frozenset[str] = frozenset({"telegram", "ntfy"})
 DEFAULTS: dict = {
     "location": {"lat": 51.3455, "lng": 12.3821, "radius_m": 500},
     "defaults": {"min_fuel": 0.0, "window_min": 30, "interval_sec": 120},
-    "api": {"prov_id": "118"},
+    "api": {"prov_id": PROV_ID, "key": ""},
     "notify": {
         "channels": [],
         "telegram": {"chat_id": ""},
@@ -286,6 +288,23 @@ def validate_value(key: str, value: object) -> object:
         return num
     if key == "notify.channels":
         return _normalize_channels(value)
+    if key in ("api.key", "api.prov_id"):
+        if value is None and key == "api.key":
+            return ""
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            raise ConfigError(f"Invalid config value for {key}: expected a string.", hint=hint)
+        text = str(value).strip()
+        if not text and key == "api.key":
+            return ""  # empty means: pick the key from api.prov_id
+        if not text:
+            raise ConfigError(f"Invalid config value for {key}: must not be empty.", hint=hint)
+        # Both values are sent in HTTP headers or bodies that httpx encodes as ASCII.
+        if not re.fullmatch(r"[\x21-\x7e]+", text):
+            raise ConfigError(
+                f"Invalid config value for {key}: only printable ASCII without spaces.",
+                hint=hint,
+            )
+        return text
     default = get_value(DEFAULTS, key)
     if isinstance(default, bool):
         if not isinstance(value, bool):
@@ -361,10 +380,16 @@ class Settings:
     window_min: int
     interval_sec: int
     prov_id: str
+    api_key: str
     channels: tuple[str, ...]
     tg_chat_id: str
     ntfy_topic: str
     ntfy_server: str
+
+    @property
+    def request_api_key(self) -> str:
+        """`api.key` when set, else the app key that fits `api.prov_id`."""
+        return self.api_key or default_api_key(self.prov_id)
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -377,6 +402,7 @@ def load_settings(path: Path | None = None) -> Settings:
         window_min=effective["defaults.window_min"],
         interval_sec=effective["defaults.interval_sec"],
         prov_id=effective["api.prov_id"],
+        api_key=effective["api.key"],
         channels=tuple(effective["notify.channels"]),
         tg_chat_id=effective["notify.telegram.chat_id"],
         ntfy_topic=effective["notify.ntfy.topic"],

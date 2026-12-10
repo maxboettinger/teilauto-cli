@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from teilauto.api.errors import ConfigError
 from teilauto.core import config as cfg
 
 
@@ -17,6 +18,13 @@ def test_defaults_when_no_file(config_home):
     assert s.interval_sec == 120
     assert s.channels == ()
     assert s.ntfy_server == "https://ntfy.sh"
+    assert s.prov_id == "118"
+    assert s.api_key == ""
+
+
+def test_env_override_api_key(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_KEY", "another-key")
+    assert cfg.load_settings().api_key == "another-key"
 
 
 def test_file_overrides_defaults(config_home):
@@ -197,3 +205,31 @@ def test_effective_config_rejects_nan(config_home):
     (config_home / "config.toml").write_text("[defaults]\nmin_fuel = nan\n", encoding="utf-8")
     with pytest.raises(ConfigError, match=r"defaults\.min_fuel"):
         cfg.effective_config()
+
+
+def test_api_key_follows_prov_id_unless_set(config_home, monkeypatch):
+    from teilauto.api.client import PROV_ID, UMBRELLA_API_KEY, WEBSITE_API_KEY
+
+    s = cfg.load_settings()
+    assert (s.prov_id, s.request_api_key) == (PROV_ID, WEBSITE_API_KEY)
+    monkeypatch.setenv("TEILAUTO_API_PROV_ID", "19")
+    assert cfg.load_settings().request_api_key == UMBRELLA_API_KEY
+    monkeypatch.setenv("TEILAUTO_API_KEY", "custom")
+    assert cfg.load_settings().request_api_key == "custom"
+
+
+def test_empty_prov_id_is_rejected(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_PROV_ID", "  ")
+    with pytest.raises(ConfigError, match="must not be empty"):
+        cfg.load_settings()
+
+
+def test_blank_api_key_means_automatic(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_KEY", "  ")
+    assert cfg.load_settings().api_key == ""
+
+
+def test_non_ascii_api_key_is_rejected(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_KEY", "schlüssel")
+    with pytest.raises(ConfigError, match="printable ASCII"):
+        cfg.load_settings()

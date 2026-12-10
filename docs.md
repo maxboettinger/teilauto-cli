@@ -28,7 +28,7 @@ Entry point: `[project.scripts] teilauto = "teilauto.cli:main"` in @/pyproject.t
 
 ### Things to Know
 
-- The API is unofficial and undocumented; the `x-api-key` committed in @/src/teilauto/api/client.py is the public app identifier from the official site's frontend JS, not a secret. The README's "Responsible use" section frames the polling etiquette (120 s default interval) that the config defaults encode.
+- The API is unofficial and undocumented; the two `x-api-key` values committed in @/src/teilauto/api/client.py are public app identifiers (the official site's frontend key for operator 118, the Carsharing Deutschland app key for other operators), not secrets. The README's "Responsible use" section frames the polling etiquette (120 s default interval) that the config defaults encode.
 - `autobook` spends real money. Its safety rails (criteria confirmation, `--dry-run`, a per-machine lock, refusal while an upcoming booking exists, booking POSTs that are never retried and are reconciled when their outcome is unclear, a 3-attempt cap per car, and a cutoff from `--deadline`/`--until` checked before every poll and POST) are detailed in @/src/teilauto/cli/docs.md. It deliberately has no price filter: CityFlitzer pricing is usage-based and uniform across cars, not tied to the requested booking window.
 - `TEILAUTO_CONFIG_DIR` relocates the config directory (tests use it for isolation) but is not a multi-account profile mechanism, because keyring secrets are global. See @/src/teilauto/core/docs.md.
 - The `.superpowers/sdd/` directory holds per-task briefs/reports and review diffs from the agent-driven build process — development artifacts, not part of the package.

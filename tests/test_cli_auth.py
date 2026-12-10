@@ -93,7 +93,7 @@ def test_login_401_gives_clear_credentials_error(runner, isolated_config, respx_
     result = runner.invoke(cli, ["auth", "login"], input="me@example.org\nwrong\n")
     assert isinstance(result.exception, AuthRequiredError)
     assert result.exception.exit_code == 3
-    assert "invalid email or password" in str(result.exception).lower()
+    assert "invalid login or password" in str(result.exception).lower()
 
 
 def test_logout_warns_when_env_token_still_set(runner, logged_in, monkeypatch):

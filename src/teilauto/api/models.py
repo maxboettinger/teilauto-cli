@@ -241,6 +241,24 @@ def unavailabilities_from_api(data: list[dict]) -> list[Unavailability]:
 
 
 @dataclass(frozen=True)
+class Provider:
+    id: str
+    abbrev: str | None
+    name: str | None
+
+    @classmethod
+    def from_api(cls, data: dict) -> Provider:
+        provider_id = _optional_str(data.get("id"))
+        if not provider_id or not provider_id.strip():
+            raise ApiError("Response did not contain a usable provider ID.")
+        return cls(
+            id=provider_id,
+            abbrev=_optional_str(data.get("abbrev")),
+            name=_optional_str(data.get("name")),
+        )
+
+
+@dataclass(frozen=True)
 class TokenInfo:
     id: str
     expiry: str | None
