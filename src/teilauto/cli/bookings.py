@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 import rich_click as click
 from rich.markup import escape
 
-from teilauto.api.errors import TeilautoError
-from teilauto.api.models import Booking
+from teilauto.api.errors import AuthRequiredError, TeilautoError
+from teilauto.api.models import CITYFLITZER_TYPE, Booking
 from teilauto.cli.options import (
     json_option,
     resolve_window,
@@ -20,8 +20,8 @@ from teilauto.output.render import (
     console,
     format_local,
     kv_panel,
-    local_time,
     local_time_with_offset,
+    sanitize_text,
 )
 
 
@@ -32,8 +32,11 @@ def _now_local() -> datetime:
 def _is_past(booking: Booking) -> bool:
     if not booking.end:
         return False
+    text = booking.end.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
     try:
-        end = datetime.fromisoformat(booking.end.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(text)
     except ValueError:
         return False
     if end.tzinfo is None:
@@ -81,8 +84,8 @@ def show_booking(app, booking_id, as_json) -> None:
             f"Booking {booking.id}",
             {
                 "car": booking.bookee_id or "—",
-                "from": local_time(booking.start),
-                "until": local_time(booking.end),
+                "from": local_time_with_offset(booking.start),
+                "until": local_time_with_offset(booking.end),
                 "state": booking.state or "—",
             },
         )
@@ -117,8 +120,12 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
                     price_line = f"{price.total:.2f} {currency}".strip()
                 else:
                     price_line = "unknown"
+            except AuthRequiredError:
+                raise
             except TeilautoError:
                 price_line = "unknown"
+            is_cityflitzer = (car.car_type or "").casefold() == CITYFLITZER_TYPE.casefold()
+            estimate_label = "estimate (48 h cap)" if is_cityflitzer else "estimate"
             console.print(
                 kv_panel(
                     "Confirm booking",
@@ -126,7 +133,7 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
                         "car": f"{car.name} ({car.plate or car.id})",
                         "from": format_local(start),
                         "until": format_local(end),
-                        "estimate (48 h cap)": price_line,
+                        estimate_label: price_line,
                     },
                 )
             )
@@ -147,7 +154,7 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
     if as_json:
         print_json(booking)
         return
-    console.print(f"[green]✓ Booked.[/green] Booking id: {escape(str(booking.id))}")
+    console.print(f"[green]✓ Booked.[/green] Booking id: {escape(sanitize_text(booking.id))}")
 
 
 @bookings.command("cancel")
@@ -178,4 +185,4 @@ def cancel_booking(app, booking_id, yes, as_json) -> None:
     if as_json:
         print_json({"id": booking_id, "cancelled": True})
         return
-    console.print(f"[green]✓ Booking {escape(booking_id)} cancelled.[/green]")
+    console.print(f"[green]✓ Booking {escape(sanitize_text(booking_id))} cancelled.[/green]")

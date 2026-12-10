@@ -284,3 +284,17 @@ def test_watch_with_already_expired_token_runs_anonymously(
     assert isinstance(result.exception, StopLoop)
     assert poi_route.call_count == 1
     assert "authorization" not in {k.lower() for k in poi_route.calls.last.request.headers}
+
+
+def test_watch_strips_terminal_control_chars(
+    runner, isolated_config, respx_mock, poi_json, proposals_json, one_cycle
+):
+    import copy
+
+    pois = copy.deepcopy(poi_json)
+    pois[0]["places"][0]["bookees"][0]["displayName"] = "VW \x1b[31mPolo\x07\x9b2J"
+    _mock_search(respx_mock, pois, proposals_json)
+    result = runner.invoke(cli, ["watch"])
+    assert isinstance(result.exception, StopLoop)
+    for ch in ("\x1b", "\x07", "\x9b"):
+        assert ch not in result.output

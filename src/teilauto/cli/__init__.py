@@ -11,7 +11,7 @@ from teilauto.api.errors import AuthRequiredError, TeilautoError
 from teilauto.core import tokenstore
 from teilauto.core.config import Settings, load_settings
 from teilauto.core.tokenstore import StoredToken
-from teilauto.output.render import err_console
+from teilauto.output.render import err_console, sanitize_text
 
 click.rich_click.SHOW_ARGUMENTS = True
 
@@ -104,9 +104,11 @@ def main() -> None:
         exc.show()
         sys.exit(exc.exit_code)
     except TeilautoError as exc:
-        err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        err_console.print(
+            f"[red]Error:[/red] {escape(sanitize_text(str(exc), allow_newline=True))}"
+        )
         if exc.hint:
-            err_console.print(f"[dim]{escape(exc.hint)}[/dim]")
+            err_console.print(f"[dim]{escape(sanitize_text(exc.hint, allow_newline=True))}[/dim]")
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
         err_console.print("\nStopped.")

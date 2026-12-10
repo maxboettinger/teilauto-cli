@@ -218,3 +218,75 @@ def test_render_escapes_rich_markup_in_panel_and_tables():
     rendered = buf.getvalue()
     assert "VW [/bold]Polo" in rendered
     assert "b[/red]" in rendered
+
+
+def test_local_time_treats_naive_api_timestamps_as_utc():
+    from teilauto.output.render import local_time_with_offset
+
+    assert local_time_with_offset("2027-07-01T10:00:00") == local_time_with_offset(
+        "2027-07-01T10:00:00Z"
+    )
+    assert local_time("2027-07-01T10:00:00") == local_time("2027-07-01T10:00:00Z")
+
+
+def test_main_strips_control_chars_in_error_and_hint(monkeypatch, capsys, isolated_config):
+    from teilauto.api.errors import ApiError
+
+    def _ctrl_boom():
+        raise ApiError("bad \x1b[31mred\x07\x9b2J\nline2", hint="try \x1b]52;c;xx\x07this")
+
+    _register_hidden("_ctrl_boom", _ctrl_boom)
+    try:
+        monkeypatch.setattr("sys.argv", ["teilauto", "_ctrl_boom"])
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        for ch in ("\x1b", "\x07", "\x9b"):
+            assert ch not in err
+        assert "line2" in err
+        assert "this" in err
+    finally:
+        cli.commands.pop("_ctrl_boom", None)
+
+
+def test_render_strips_control_chars_in_panels_and_tables():
+    from io import StringIO
+
+    from rich.console import Console
+
+    from teilauto.api.models import Booking, Car
+    from teilauto.output.render import bookings_table, car_detail, cars_table, kv_panel
+    from teilauto.services.availability import CarAvailability
+
+    buf = StringIO()
+    con = Console(file=buf, force_terminal=False)
+    car = Car(
+        id="1\x1b[31m",
+        name="VW \x1b[2JPolo\x07",
+        plate="L-\x9b31m1",
+        fuel=80.0,
+        car_type="cityFlitzer",
+        lat=51.0,
+        lng=12.0,
+        address="Street \r\n7\x00",
+    )
+    con.print(kv_panel("Title \x1b[31m", {"k": "v \x07\x9b2J"}))
+    con.print(car_detail(car))
+    con.print(cars_table([CarAvailability(car=car, available=True, distance_m=10, free_from=None)]))
+    con.print(
+        bookings_table(
+            [
+                Booking(
+                    id="b\x1b[31m",
+                    bookee_id="c\x07",
+                    start=None,
+                    end=None,
+                    state="OK\x9b31m",
+                )
+            ]
+        )
+    )
+    rendered = buf.getvalue()
+    for ch in ("\x1b", "\x07", "\x9b", "\x00", "\r"):
+        assert ch not in rendered
