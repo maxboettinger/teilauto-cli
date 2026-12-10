@@ -40,3 +40,12 @@ def test_print_json_single_document(capsys):
     print_json([{"a": 1}])
     out = capsys.readouterr().out
     assert json.loads(out) == [{"a": 1}]
+
+
+def test_print_json_rejects_nan_and_inf():
+    import pytest
+
+    with pytest.raises(ValueError):
+        print_json({"min_fuel": float("nan")})
+    with pytest.raises(ValueError):
+        print_json({"min_fuel": float("inf")})

@@ -228,3 +228,221 @@ def test_cancel_json_output_and_requires_yes(runner, logged_in, respx_mock):
     assert del_route.called
     data = json.loads(res_ok.stdout)
     assert data == {"id": "b-1", "cancelled": True}
+
+
+def test_create_summer_date_from_winter_now_posts_summer_utc_offset(
+    runner, logged_in, respx_mock, monkeypatch, bookings_json
+):
+    import os
+    import sys
+    import time
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    post = respx_mock.post(f"{BASE_URL}/bookings").mock(
+        return_value=httpx.Response(200, json=bookings_json[0])
+    )
+    bookings_mod = sys.modules["teilauto.cli.bookings"]
+
+    old_tz = os.environ.get("TZ")
+    has_tzset = hasattr(time, "tzset")
+    if has_tzset:
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+        winter_now = datetime(2027, 1, 15, 10, 0, tzinfo=timezone(timedelta(hours=1)))
+    else:
+        winter_now = datetime(2027, 1, 15, 10, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    try:
+        monkeypatch.setattr(bookings_mod, "_now_local", lambda: winter_now)
+        res = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-07-01T10:00",
+                "--for",
+                "2h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        body = json.loads(post.calls.last.request.content)
+        assert body["timeRange"]["start"] == "2027-07-01T08:00:00.000Z"
+        assert body["timeRange"]["end"] == "2027-07-01T10:00:00.000Z"
+
+        res_gap = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-03-28T02:30",
+                "--for",
+                "1h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res_gap.exit_code == 2
+
+        res_fold = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-10-31T02:30",
+                "--for",
+                "1h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res_fold.exit_code == 2
+    finally:
+        if has_tzset:
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+
+
+def test_create_from_now_post_prompt_rejects_same_second_window(
+    runner, logged_in, respx_mock, monkeypatch, poi_json, prices_json
+):
+    import sys
+    from datetime import datetime, timezone
+
+    bookee = poi_json[0]["places"][0]["bookees"][0] | {"place": poi_json[0]["places"][0]}
+    respx_mock.get(f"{BASE_URL}/bookees/111").mock(return_value=httpx.Response(200, json=bookee))
+    respx_mock.get(f"{BASE_URL}/prices").mock(return_value=httpx.Response(200, json=prices_json))
+    post = respx_mock.post(f"{BASE_URL}/bookings")
+
+    bookings_mod = sys.modules["teilauto.cli.bookings"]
+    t1 = datetime(2027, 6, 10, 12, 0, 0, 100_000, tzinfo=timezone.utc)
+    t2 = datetime(2027, 6, 10, 12, 0, 1, 100_000, tzinfo=timezone.utc)
+    times = iter([t1, t2])
+    monkeypatch.setattr(bookings_mod, "_now_local", lambda: next(times))
+
+    res = runner.invoke(
+        cli, ["bookings", "create", "111", "--until", "2027-06-10T12:00:01.900Z"], input="y\n"
+    )
+    assert res.exit_code == 2
+    assert not post.called
+
+
+def test_create_reraises_401_from_prices_before_prompt(runner, logged_in, respx_mock, poi_json):
+    from teilauto.api.errors import AuthRequiredError
+
+    bookee = poi_json[0]["places"][0]["bookees"][0] | {"place": poi_json[0]["places"][0]}
+    respx_mock.get(f"{BASE_URL}/bookees/111").mock(return_value=httpx.Response(200, json=bookee))
+    respx_mock.get(f"{BASE_URL}/prices").mock(return_value=httpx.Response(401))
+    post = respx_mock.post(f"{BASE_URL}/bookings")
+
+    res = runner.invoke(cli, ["bookings", "create", "111", "--for", "1h"], input="y\n")
+    assert isinstance(res.exception, AuthRequiredError)
+    assert res.exception.exit_code == 3
+    assert "Confirm booking" not in res.output
+    assert not post.called
+
+
+def test_create_estimate_label_only_48h_cap_for_cityflitzer(
+    runner, logged_in, respx_mock, poi_json, prices_json
+):
+    station_bookee = poi_json[0]["places"][1]["bookees"][0] | {"place": poi_json[0]["places"][1]}
+    respx_mock.get(f"{BASE_URL}/bookees/333").mock(
+        return_value=httpx.Response(200, json=station_bookee)
+    )
+    respx_mock.get(f"{BASE_URL}/prices").mock(return_value=httpx.Response(200, json=prices_json))
+    res_station = runner.invoke(cli, ["bookings", "create", "333", "--for", "1h"], input="n\n")
+    assert "estimate" in res_station.output
+    assert "48 h cap" not in res_station.output
+
+    # Case-insensitive CityFlitzer still gets the 48 h cap label
+    cf_upper = {
+        **poi_json[0]["places"][0]["bookees"][0],
+        "bookeeType": {"name": "CITYFLITZER"},
+        "place": poi_json[0]["places"][0],
+    }
+    respx_mock.get(f"{BASE_URL}/bookees/111").mock(return_value=httpx.Response(200, json=cf_upper))
+    res_cf = runner.invoke(cli, ["bookings", "create", "111", "--for", "1h"], input="n\n")
+    assert "estimate (48 h cap)" in res_cf.output
+
+
+def test_bookings_show_and_list_render_offsets_and_treat_naive_as_utc(
+    runner, logged_in, respx_mock
+):
+    import os
+    import time
+
+    from teilauto.output.render import local_time_with_offset
+
+    fold_booking = {
+        "id": "b-fold",
+        "bookeeId": "111",
+        "state": "CONFIRMED",
+        "timeRange": {
+            "start": "2027-10-31T00:30:00.000Z",
+            "end": "2027-10-31T01:30:00.000Z",
+        },
+    }
+    naive_booking = {
+        "id": "b-naive",
+        "bookeeId": "111",
+        "state": "CONFIRMED",
+        "timeRange": {
+            "start": "2027-07-01T10:00:00",
+            "end": "2027-07-01T11:00:00",
+        },
+    }
+    respx_mock.get(f"{BASE_URL}/bookings").mock(
+        return_value=httpx.Response(200, json=[fold_booking])
+    )
+    respx_mock.get(f"{BASE_URL}/bookings/b-fold").mock(
+        return_value=httpx.Response(200, json=fold_booking)
+    )
+    respx_mock.get(f"{BASE_URL}/bookings/b-naive").mock(
+        return_value=httpx.Response(200, json=naive_booking)
+    )
+
+    old_tz = os.environ.get("TZ")
+    has_tzset = hasattr(time, "tzset")
+    if has_tzset:
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+    try:
+        expected_start = local_time_with_offset("2027-10-31T00:30:00.000Z")
+        expected_end = local_time_with_offset("2027-10-31T01:30:00.000Z")
+        if has_tzset:
+            assert expected_start == "2027-10-31 02:30 +02:00"
+            assert expected_end == "2027-10-31 02:30 +01:00"
+
+        res_list = runner.invoke(cli, ["bookings", "list", "--all"])
+        assert res_list.exit_code == 0, res_list.output
+        assert expected_start in res_list.output
+        assert expected_end in res_list.output
+
+        res_show = runner.invoke(cli, ["bookings", "show", "b-fold"])
+        assert res_show.exit_code == 0, res_show.output
+        assert expected_start in res_show.output
+        assert expected_end in res_show.output
+
+        res_cancel = runner.invoke(cli, ["bookings", "cancel", "b-naive"], input="n\n")
+        expected_naive = local_time_with_offset("2027-07-01T10:00:00Z")
+        if has_tzset:
+            assert expected_naive == "2027-07-01 12:00 +02:00"
+        assert expected_naive in res_cancel.output
+    finally:
+        if has_tzset:
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()

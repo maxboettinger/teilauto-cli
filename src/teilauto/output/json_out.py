@@ -23,4 +23,4 @@ def to_jsonable(obj: object) -> object:
 
 
 def print_json(obj: object) -> None:
-    click.echo(json.dumps(to_jsonable(obj), indent=2, ensure_ascii=False))
+    click.echo(json.dumps(to_jsonable(obj), indent=2, ensure_ascii=False, allow_nan=False))

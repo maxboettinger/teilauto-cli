@@ -189,3 +189,60 @@ def test_corrupt_token_blob_missing_id_raises_config_error_and_logout_keeps_othe
     tokenstore.delete_token()
     assert tokenstore.load_token() is None
     assert tokenstore.load_secret(tokenstore.TG_BOT_TOKEN_KEY) == "tg-keep"
+
+
+def test_delete_secret_raises_when_password_delete_error_leaves_entry(config_home, monkeypatch):
+    from keyring.errors import PasswordDeleteError
+
+    from teilauto.api.errors import ConfigError
+
+    class _CancelledDeleteKeyring(_WorkingKeyring):
+        def delete_password(self, service, name):
+            raise PasswordDeleteError("Cancelled by user")
+
+    kr = _CancelledDeleteKeyring()
+    kr.set_password(tokenstore.SERVICE, "x", "still-here")
+    monkeypatch.setattr(tokenstore, "keyring", kr)
+    with pytest.raises(ConfigError, match="Cancelled by user") as exc_info:
+        tokenstore.delete_secret("x")
+    assert exc_info.value.exit_code == 1
+    assert kr.get_password(tokenstore.SERVICE, "x") == "still-here"
+
+
+def test_delete_secret_raises_when_password_delete_error_cannot_confirm_absence(
+    config_home, monkeypatch
+):
+    from keyring.errors import PasswordDeleteError
+
+    from teilauto.api.errors import ConfigError
+
+    class _LockedAfterCancelKeyring:
+        def delete_password(self, service, name):
+            raise PasswordDeleteError("Access denied")
+
+        def get_password(self, service, name):
+            raise RuntimeError("Keyring locked")
+
+    monkeypatch.setattr(tokenstore, "keyring", _LockedAfterCancelKeyring())
+    with pytest.raises(ConfigError):
+        tokenstore.delete_secret("x")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"id": "tok-1", "expiry": 42, "customer_id": "c1"},
+        {"id": "tok-1", "expiry": ["2099-01-01"], "customer_id": "c1"},
+        {"id": "tok-1", "expiry": None, "customer_id": 123},
+    ],
+)
+def test_load_token_validates_field_types(config_home, monkeypatch, payload):
+    from teilauto.api.errors import ConfigError
+
+    monkeypatch.setattr(tokenstore, "keyring", _BrokenKeyring())
+    (config_home / "secrets.json").write_text(
+        json.dumps({tokenstore.TOKEN_KEY: json.dumps(payload)}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="corrupt"):
+        tokenstore.load_token()

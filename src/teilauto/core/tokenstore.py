@@ -28,7 +28,7 @@ class StoredToken:
 
     def is_expired(self, now: datetime | None = None) -> bool:
         """Return True if the token has a parseable expiry in the past."""
-        if not self.expiry:
+        if not self.expiry or not isinstance(self.expiry, str):
             return False
         iso = self.expiry.strip()
         if iso.endswith(("Z", "z")):
@@ -140,8 +140,16 @@ def delete_secret(name: str) -> None:
     keyring_err: Exception | None = None
     try:
         keyring.delete_password(SERVICE, name)
-    except PasswordDeleteError:
-        pass
+    except PasswordDeleteError as exc:
+        try:
+            still_present = keyring.get_password(SERVICE, name)
+        except NoKeyringError:
+            still_present = None
+        except Exception as check_exc:
+            keyring_err = check_exc
+        else:
+            if still_present is not None:
+                keyring_err = exc
     except NoKeyringError:
         if _secrets_file().is_file():
             _warn_fallback()
@@ -181,9 +189,16 @@ def load_token() -> StoredToken | None:
             f"Stored session token is corrupt (secrets file: {_secrets_file()}).",
             hint="Run `teilauto auth logout` and then `teilauto auth login` to re-authenticate.",
         )
-    return StoredToken(
-        id=data["id"], expiry=data.get("expiry"), customer_id=data.get("customer_id")
-    )
+    expiry = data.get("expiry")
+    customer_id = data.get("customer_id")
+    if (expiry is not None and not isinstance(expiry, str)) or (
+        customer_id is not None and not isinstance(customer_id, str)
+    ):
+        raise ConfigError(
+            f"Stored session token is corrupt (secrets file: {_secrets_file()}).",
+            hint="Run `teilauto auth logout` and then `teilauto auth login` to re-authenticate.",
+        )
+    return StoredToken(id=data["id"], expiry=expiry, customer_id=customer_id)
 
 
 def delete_token() -> None:

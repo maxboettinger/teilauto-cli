@@ -81,6 +81,14 @@ def resolve_location(
     )
 
 
+def validate_window_seconds(start: datetime, end: datetime) -> None:
+    """Validate that end > start at the API's whole-UTC-second wire precision."""
+    start_s = start.astimezone(timezone.utc).replace(microsecond=0)
+    end_s = end.astimezone(timezone.utc).replace(microsecond=0)
+    if end_s <= start_s:
+        raise click.UsageError("Window end must be after its start.")
+
+
 def resolve_window(
     start_text: str,
     duration_text: str | None,
@@ -99,8 +107,7 @@ def resolve_window(
             end = add_duration(start, parse_duration(duration_text))
         else:
             end = add_duration(start, parse_duration(f"{default_minutes}m"))
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise click.BadParameter(str(exc)) from exc
-    if end.astimezone(timezone.utc) <= start.astimezone(timezone.utc):
-        raise click.UsageError("Window end must be after its start.")
+    validate_window_seconds(start, end)
     return start, end

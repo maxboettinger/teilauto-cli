@@ -25,7 +25,10 @@ def auth() -> None:
     "--password",
     prompt="Password",
     hide_input=True,
-    help="Account password (never stored — only the session token is kept).",
+    help=(
+        "Account password; omit to use the hidden prompt (passing it on the command line "
+        "lands in shell history; never stored — only the session token is kept)."
+    ),
 )
 @click.pass_obj
 def login(app, email: str, password: str) -> None:

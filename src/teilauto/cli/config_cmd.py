@@ -12,7 +12,7 @@ from teilauto.cli.options import json_option
 from teilauto.core import config as cfg
 from teilauto.core import tokenstore
 from teilauto.output.json_out import print_json
-from teilauto.output.render import console
+from teilauto.output.render import console, sanitize_text
 
 SECRET_KEYS = {"notify.telegram.bot_token": tokenstore.TG_BOT_TOKEN_KEY}
 SECRET_ENV_VARS = {"notify.telegram.bot_token": "TEILAUTO_TG_BOT_TOKEN"}
@@ -42,7 +42,7 @@ def list_config(as_json: bool) -> None:
     table.add_column("Key")
     table.add_column("Value")
     for key, value in flat.items():
-        table.add_row(Text(key), Text(repr(value)))
+        table.add_row(Text(key), Text(sanitize_text(repr(value))))
     console.print(table)
 
 
@@ -68,7 +68,9 @@ def set_config(key: str, value: str | None) -> None:
     """Set a config value, e.g. `teilauto config set location.radius_m 800`.
 
     Secrets (notify.telegram.bot_token) are stored in the OS keyring, not the file.
-    Omit VALUE for secret keys to enter it via a hidden prompt.
+    Omit VALUE for secret keys to enter it via a hidden prompt, or set
+    TEILAUTO_TG_BOT_TOKEN in the environment (passing a secret as VALUE lands in
+    shell history).
     """
     _check_key(key)
     if key in SECRET_KEYS:
@@ -83,7 +85,7 @@ def set_config(key: str, value: str | None) -> None:
     data = cfg.read_raw()
     cfg.set_value(data, key, parsed)
     cfg.write_raw(data)
-    console.print(f"[green]✓[/green] {escape(key)} = {escape(repr(parsed))}")
+    console.print(f"[green]✓[/green] {escape(key)} = {escape(sanitize_text(repr(parsed)))}")
 
 
 @config_group.command("unset")

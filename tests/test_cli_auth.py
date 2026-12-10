@@ -121,3 +121,35 @@ def test_logout_succeeds_with_corrupt_secrets_file(runner, isolated_config):
     result = runner.invoke(cli, ["auth", "logout"])
     assert result.exit_code == 0, result.output
     assert tokenstore.load_token() is None
+
+
+def test_logout_fails_when_password_delete_error_leaves_credential(
+    runner, isolated_config, monkeypatch
+):
+    from keyring.errors import PasswordDeleteError
+
+    from teilauto.api.errors import ConfigError
+
+    class _CancelledKeyring:
+        def __init__(self):
+            self.stored = '{"id": "tok-stay", "expiry": null, "customer_id": null}'
+
+        def get_password(self, service, name):
+            return self.stored if name == tokenstore.TOKEN_KEY else None
+
+        def delete_password(self, service, name):
+            raise PasswordDeleteError("Cancelled by user")
+
+    monkeypatch.setattr(tokenstore, "keyring", _CancelledKeyring())
+    result = runner.invoke(cli, ["auth", "logout"])
+    assert isinstance(result.exception, ConfigError)
+    assert result.exception.exit_code == 1
+    assert "Cancelled by user" in str(result.exception)
+
+
+def test_auth_login_help_warns_about_shell_history(runner, isolated_config):
+    result = runner.invoke(cli, ["auth", "login", "--help"])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.replace("│", " ").lower().split())
+    assert "shell history" in flat
+    assert "prompt" in flat

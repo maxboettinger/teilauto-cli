@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 
 from rich.console import Console
 from rich.panel import Panel
@@ -13,6 +14,16 @@ from teilauto.services.availability import CarAvailability
 console = Console()
 err_console = Console(stderr=True)
 
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_CHARS_KEEP_NL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+
+def sanitize_text(value: object, *, allow_newline: bool = False) -> str:
+    """Strip C0/C1 control characters (and DEL) from untrusted text before rendering."""
+    text = str(value)
+    pattern = _CONTROL_CHARS_KEEP_NL_RE if allow_newline else _CONTROL_CHARS_RE
+    return pattern.sub("", text)
+
 
 def fuel_text(fuel: float | None) -> Text:
     if fuel is None:
@@ -21,8 +32,25 @@ def fuel_text(fuel: float | None) -> Text:
     return Text(f"{fuel:.0f}%", style=style)
 
 
+def _parse_api_timestamp(iso: str | None) -> datetime | None:
+    if not iso:
+        return None
+    text = iso.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 def format_local(dt: datetime) -> str:
-    """Render an aware datetime in local time with date and UTC offset."""
+    """Render a datetime in local time with date and UTC offset (naive treated as UTC)."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
     local = dt.astimezone()
     offset = local.strftime("%z")
     if len(offset) == 5:
@@ -32,24 +60,15 @@ def format_local(dt: datetime) -> str:
 
 def local_time_with_offset(iso: str | None) -> str:
     """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M ±HH:MM'."""
-    if not iso:
-        return "—"
-    try:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    except ValueError:
+    dt = _parse_api_timestamp(iso)
+    if dt is None:
         return "—"
     return format_local(dt)
 
 
 def local_time(iso: str | None) -> str:
-    """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M'."""
-    if not iso:
-        return "—"
-    try:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    except ValueError:
-        return "—"
-    return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+    """Render an API ISO/Z timestamp in local time with UTC offset."""
+    return local_time_with_offset(iso)
 
 
 def kv_panel(title: str, mapping: dict[str, object]) -> Panel:
@@ -57,8 +76,8 @@ def kv_panel(title: str, mapping: dict[str, object]) -> Panel:
     width = max((len(key) for key in mapping), default=0)
     for key, value in mapping.items():
         body.append(f"{key.rjust(width)}  ", style="bold dim")
-        body.append(f"{value}\n")
-    return Panel(body, title=Text(title), expand=False)
+        body.append(f"{sanitize_text(value)}\n")
+    return Panel(body, title=Text(sanitize_text(title)), expand=False)
 
 
 def cars_table(items: list[CarAvailability]) -> Table:
@@ -68,12 +87,12 @@ def cars_table(items: list[CarAvailability]) -> Table:
     for ca in items:
         available = Text("✓", style="green") if ca.available else Text("✗", style="dim")
         table.add_row(
-            Text(ca.car.id),
-            Text(ca.car.name),
-            Text(ca.car.plate or "—"),
+            Text(sanitize_text(ca.car.id)),
+            Text(sanitize_text(ca.car.name)),
+            Text(sanitize_text(ca.car.plate or "—")),
             fuel_text(ca.car.fuel),
             Text(f"{ca.distance_m} m" if ca.distance_m is not None else "—"),
-            Text(ca.car.address or "—"),
+            Text(sanitize_text(ca.car.address or "—")),
             available,
         )
     return table
@@ -99,7 +118,10 @@ def unavailability_table(items: list[Unavailability]) -> Table:
     table.add_column("From")
     table.add_column("Until")
     for item in items:
-        table.add_row(Text(local_time(item.start)), Text(local_time(item.end)))
+        table.add_row(
+            Text(local_time_with_offset(item.start)),
+            Text(local_time_with_offset(item.end)),
+        )
     return table
 
 
@@ -109,10 +131,10 @@ def bookings_table(bookings: list[Booking]) -> Table:
         table.add_column(column)
     for booking in bookings:
         table.add_row(
-            Text(booking.id),
-            Text(booking.bookee_id or "—"),
-            Text(local_time(booking.start)),
-            Text(local_time(booking.end)),
-            Text(booking.state or "—"),
+            Text(sanitize_text(booking.id)),
+            Text(sanitize_text(booking.bookee_id or "—")),
+            Text(local_time_with_offset(booking.start)),
+            Text(local_time_with_offset(booking.end)),
+            Text(sanitize_text(booking.state or "—")),
         )
     return table

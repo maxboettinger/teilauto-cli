@@ -152,3 +152,48 @@ def test_load_settings_validates_env_overrides(config_home, monkeypatch, env_var
     monkeypatch.setenv(env_var, raw)
     with pytest.raises(ConfigError, match=key.replace(".", r"\.")):
         cfg.load_settings()
+
+
+def test_legacy_toml_int_ids_convert_to_str(config_home):
+    from teilauto.api.errors import ConfigError
+
+    (config_home / "config.toml").write_text(
+        "[api]\nprov_id = 118\n[notify.telegram]\nchat_id = 987654321\n[notify.ntfy]\ntopic = 0\n",
+        encoding="utf-8",
+    )
+    settings = cfg.load_settings()
+    assert settings.prov_id == "118"
+    assert settings.tg_chat_id == "987654321"
+    assert settings.ntfy_topic == "0"
+    assert cfg.effective_config()["api.prov_id"] == "118"
+    assert cfg.effective_config()["notify.telegram.chat_id"] == "987654321"
+
+    for bad_toml, key in [
+        ("[api]\nprov_id = 1.5\n", "api.prov_id"),
+        ("[api]\nprov_id = true\n", "api.prov_id"),
+        ("[notify.telegram]\nchat_id = false\n", "notify.telegram.chat_id"),
+    ]:
+        (config_home / "config.toml").write_text(bad_toml, encoding="utf-8")
+        with pytest.raises(ConfigError, match=key.replace(".", r"\.")):
+            cfg.load_settings()
+
+
+def test_invalid_toml_section_shape_raises_config_error(config_home, monkeypatch):
+    from teilauto.api.errors import ConfigError
+
+    (config_home / "config.toml").write_text("notify = false\n", encoding="utf-8")
+    monkeypatch.setenv("TEILAUTO_NOTIFY_CHANNELS", "ntfy")
+    with pytest.raises(ConfigError, match="notify"):
+        cfg.load_settings()
+
+    (config_home / "config.toml").write_text('[notify]\ntelegram = "bad"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"notify\.telegram"):
+        cfg.effective_config()
+
+
+def test_effective_config_rejects_nan(config_home):
+    from teilauto.api.errors import ConfigError
+
+    (config_home / "config.toml").write_text("[defaults]\nmin_fuel = nan\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"defaults\.min_fuel"):
+        cfg.effective_config()
