@@ -50,6 +50,7 @@ def test_proposal_from_api(proposals_json):
     p = Proposal.from_api(proposals_json[0])
     assert p.bookee_id == "111"
     assert p.free_from == "2026-07-12T10:00:00.000Z"
+    assert p.free_until == "2026-07-12T10:30:00.000Z"
 
 
 def test_price_sums_gross_items(prices_json):
