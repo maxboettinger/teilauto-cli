@@ -80,7 +80,7 @@ def watch(
         sleep = max(backoff, retry_after, minimum_sleep() if minimum_sleep is not None else 0)
         if cutoff is not None:
             remaining = (cutoff - clock()).total_seconds()
-            if remaining <= 0:
+            if remaining < 1:
                 return
             sleep = min(sleep, remaining)
         sleeper(sleep)

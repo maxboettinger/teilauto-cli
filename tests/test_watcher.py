@@ -173,3 +173,14 @@ def test_watch_tick_carries_the_checked_window():
     tick = next(watch(lambda: AvailabilityPoll([_car("1")], (start, end)), interval=15))
     assert tick.checked_window == (start, end)
     assert tick.retryable == tick.new
+
+
+def test_watch_does_not_sleep_for_subsecond_time_left():
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    deadline = now + timedelta(milliseconds=500)
+    sleeps = []
+    ticks = watch(
+        lambda: [], interval=15, sleeper=sleeps.append, deadline=deadline, clock=lambda: now
+    )
+    assert len(list(islice(ticks, 2))) == 1
+    assert sleeps == []
