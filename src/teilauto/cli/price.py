@@ -31,7 +31,11 @@ def price(app, car_id, start_text, duration_text, until_text, as_json) -> None:
             }
         )
         return
-    total = f"{result.total:.2f} {result.currency}" if result.total is not None else "unknown"
+    if result.total is not None:
+        currency = result.currency or ""
+        total = f"{result.total:.2f} {currency}".strip()
+    else:
+        total = "unknown"
     console.print(
         kv_panel(
             f"Price for car {car_id}",
