@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 
 import rich_click as click
 
-from teilauto.core.config import Settings
-from teilauto.core.timeparse import parse_duration, parse_time
-
-MIN_INTERVAL_SEC = 15  # polling etiquette floor for watch and autobook
+from teilauto.core.config import MIN_INTERVAL_SEC, Settings
+from teilauto.core.timeparse import add_duration, parse_duration, parse_end_time, parse_time
 
 
 class FiniteFloatRange(click.FloatRange):
@@ -89,19 +87,20 @@ def resolve_window(
     until_text: str | None,
     *,
     default_minutes: int,
+    now: datetime | None = None,
 ) -> tuple[datetime, datetime]:
     if duration_text and until_text:
         raise click.UsageError("--for and --until are mutually exclusive.")
     try:
-        start = parse_time(start_text)
+        start = parse_time(start_text, now=now)
         if until_text:
-            end = parse_time(until_text)
+            end = parse_end_time(until_text, start=start, now=now)
         elif duration_text:
-            end = start + parse_duration(duration_text)
+            end = add_duration(start, parse_duration(duration_text))
         else:
-            end = start + parse_duration(f"{default_minutes}m")
+            end = add_duration(start, parse_duration(f"{default_minutes}m"))
     except ValueError as exc:
         raise click.BadParameter(str(exc)) from exc
-    if end <= start:
+    if end.astimezone(timezone.utc) <= start.astimezone(timezone.utc):
         raise click.UsageError("Window end must be after its start.")
     return start, end

@@ -87,3 +87,68 @@ def test_malformed_toml_raises_config_error(config_home):
 def test_env_override_ntfy_server(config_home, monkeypatch):
     monkeypatch.setenv("TEILAUTO_NOTIFY_NTFY_SERVER", "https://ntfy.example.org")
     assert cfg.load_settings().ntfy_server == "https://ntfy.example.org"
+
+
+def test_channels_empty_string_normalizes_to_empty_tuple(config_home):
+    data = cfg.read_raw()
+    cfg.set_value(data, "notify.channels", "")
+    cfg.write_raw(data)
+    assert cfg.load_settings().channels == ()
+
+
+def test_channels_comma_string_in_toml_normalizes_to_tuple(config_home):
+    data = cfg.read_raw()
+    cfg.set_value(data, "notify.channels", "telegram, ntfy")
+    cfg.write_raw(data)
+    assert cfg.load_settings().channels == ("telegram", "ntfy")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("location.lat", 91.0),
+        ("location.lat", -91.0),
+        ("location.lat", float("nan")),
+        ("location.lat", float("inf")),
+        ("location.lng", 181.0),
+        ("location.lng", float("-inf")),
+        ("location.radius_m", 0),
+        ("location.radius_m", -5),
+        ("defaults.min_fuel", -1.0),
+        ("defaults.min_fuel", 101.0),
+        ("defaults.min_fuel", float("nan")),
+        ("defaults.window_min", 0),
+        ("defaults.interval_sec", 0),
+        ("defaults.interval_sec", 14),
+        ("notify.channels", ["pigeon"]),
+        ("notify.channels", [""]),
+    ],
+)
+def test_load_settings_validates_ranges_and_channels(config_home, key, value):
+    from teilauto.api.errors import ConfigError
+
+    data = cfg.read_raw()
+    cfg.set_value(data, key, value)
+    cfg.write_raw(data)
+    with pytest.raises(ConfigError, match=key.replace(".", r"\.")):
+        cfg.load_settings()
+
+
+@pytest.mark.parametrize(
+    ("env_var", "raw", "key"),
+    [
+        ("TEILAUTO_LOCATION_LAT", "95", "location.lat"),
+        ("TEILAUTO_LOCATION_LAT", "nan", "location.lat"),
+        ("TEILAUTO_LOCATION_RADIUS_M", "0", "location.radius_m"),
+        ("TEILAUTO_DEFAULTS_MIN_FUEL", "150", "defaults.min_fuel"),
+        ("TEILAUTO_DEFAULTS_WINDOW_MIN", "0", "defaults.window_min"),
+        ("TEILAUTO_DEFAULTS_INTERVAL_SEC", "5", "defaults.interval_sec"),
+        ("TEILAUTO_NOTIFY_CHANNELS", "pigeon", "notify.channels"),
+    ],
+)
+def test_load_settings_validates_env_overrides(config_home, monkeypatch, env_var, raw, key):
+    from teilauto.api.errors import ConfigError
+
+    monkeypatch.setenv(env_var, raw)
+    with pytest.raises(ConfigError, match=key.replace(".", r"\.")):
+        cfg.load_settings()

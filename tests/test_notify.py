@@ -84,3 +84,52 @@ def test_send_all_never_leaks_telegram_token(respx_mock):
     assert len(errors) == 1
     assert "SECRET123" not in errors[0]
     assert "400" in errors[0]
+
+
+def test_send_all_never_leaks_secrets_on_transport_errors(respx_mock):
+    respx_mock.post("https://api.telegram.org/botSECRET123/sendMessage").mock(
+        side_effect=httpx.ConnectError(
+            "failed connecting to https://api.telegram.org/botSECRET123/sendMessage"
+        )
+    )
+    respx_mock.post("https://ntfy.example.org/secret-topic-99").mock(
+        side_effect=httpx.ReadTimeout("timeout on https://ntfy.example.org/secret-topic-99")
+    )
+    tg = TelegramNotifier("SECRET123", "42")
+    ntfy = NtfyNotifier("https://ntfy.example.org", "secret-topic-99")
+    try:
+        errors = send_all([tg, ntfy], "t", "m")
+        assert len(errors) == 2
+        assert "SECRET123" not in errors[0]
+        assert "ConnectError" in errors[0]
+        assert "secret-topic-99" not in errors[1]
+        assert "ntfy.example.org" not in errors[1]
+        assert "ReadTimeout" in errors[1]
+    finally:
+        tg.close()
+        ntfy.close()
+
+
+def test_notifiers_reuse_and_close_httpx_client(respx_mock):
+    from teilauto.services.notify import close_all
+
+    respx_mock.post("https://api.telegram.org/botTOK/sendMessage").mock(
+        return_value=httpx.Response(200, json={"ok": True})
+    )
+    respx_mock.post("https://ntfy.sh/t").mock(return_value=httpx.Response(200))
+
+    tg = TelegramNotifier("TOK", "42")
+    ntfy = NtfyNotifier("https://ntfy.sh", "t")
+    tg.send("A", "1")
+    client_tg = tg._client
+    tg.send("B", "2")
+    assert tg._client is client_tg
+
+    ntfy.send("A", "1")
+    client_ntfy = ntfy._client
+    ntfy.send("B", "2")
+    assert ntfy._client is client_ntfy
+
+    close_all([tg, ntfy])
+    assert client_tg.is_closed
+    assert client_ntfy.is_closed

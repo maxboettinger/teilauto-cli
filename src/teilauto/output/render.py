@@ -21,6 +21,26 @@ def fuel_text(fuel: float | None) -> Text:
     return Text(f"{fuel:.0f}%", style=style)
 
 
+def format_local(dt: datetime) -> str:
+    """Render an aware datetime in local time with date and UTC offset."""
+    local = dt.astimezone()
+    offset = local.strftime("%z")
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    return f"{local.strftime('%Y-%m-%d %H:%M')} {offset}".rstrip()
+
+
+def local_time_with_offset(iso: str | None) -> str:
+    """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M ±HH:MM'."""
+    if not iso:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return "—"
+    return format_local(dt)
+
+
 def local_time(iso: str | None) -> str:
     """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M'."""
     if not iso:
@@ -38,7 +58,7 @@ def kv_panel(title: str, mapping: dict[str, object]) -> Panel:
     for key, value in mapping.items():
         body.append(f"{key.rjust(width)}  ", style="bold dim")
         body.append(f"{value}\n")
-    return Panel(body, title=title, expand=False)
+    return Panel(body, title=Text(title), expand=False)
 
 
 def cars_table(items: list[CarAvailability]) -> Table:
@@ -46,14 +66,14 @@ def cars_table(items: list[CarAvailability]) -> Table:
     for column in ("ID", "Name", "Plate", "Fuel", "Distance", "Address", "Available"):
         table.add_column(column)
     for ca in items:
-        available = Text("✓ now", style="green") if ca.available else Text("✗", style="dim")
+        available = Text("✓", style="green") if ca.available else Text("✗", style="dim")
         table.add_row(
-            ca.car.id,
-            ca.car.name,
-            ca.car.plate or "—",
+            Text(ca.car.id),
+            Text(ca.car.name),
+            Text(ca.car.plate or "—"),
             fuel_text(ca.car.fuel),
-            f"{ca.distance_m} m" if ca.distance_m is not None else "—",
-            ca.car.address or "—",
+            Text(f"{ca.distance_m} m" if ca.distance_m is not None else "—"),
+            Text(ca.car.address or "—"),
             available,
         )
     return table
@@ -79,7 +99,7 @@ def unavailability_table(items: list[Unavailability]) -> Table:
     table.add_column("From")
     table.add_column("Until")
     for item in items:
-        table.add_row(local_time(item.start), local_time(item.end))
+        table.add_row(Text(local_time(item.start)), Text(local_time(item.end)))
     return table
 
 
@@ -89,10 +109,10 @@ def bookings_table(bookings: list[Booking]) -> Table:
         table.add_column(column)
     for booking in bookings:
         table.add_row(
-            booking.id,
-            booking.bookee_id or "—",
-            local_time(booking.start),
-            local_time(booking.end),
-            booking.state or "—",
+            Text(booking.id),
+            Text(booking.bookee_id or "—"),
+            Text(local_time(booking.start)),
+            Text(local_time(booking.end)),
+            Text(booking.state or "—"),
         )
     return table

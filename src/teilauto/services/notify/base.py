@@ -56,3 +56,11 @@ def send_all(notifiers: Sequence[Notifier], title: str, message: str) -> list[st
         except Exception as exc:
             errors.append(f"{notifier.name}: {exc}")
     return errors
+
+
+def close_all(notifiers: Sequence[Notifier]) -> None:
+    """Close any notifier that holds an underlying HTTP client."""
+    for notifier in notifiers:
+        closer = getattr(notifier, "close", None)
+        if callable(closer):
+            closer()

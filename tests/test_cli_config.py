@@ -111,3 +111,79 @@ def test_config_get_secret_key_shows_presence_not_value(runner, isolated_config)
     assert result.exit_code == 0
     assert result.output.strip() == "(set)"
     assert "TOK123" not in result.output
+
+
+def test_config_get_secret_honors_env_override(runner, isolated_config, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_TG_BOT_TOKEN", "ENV_SECRET_TOK")
+    result = runner.invoke(cli, ["config", "get", "notify.telegram.bot_token"])
+    assert result.exit_code == 0
+    assert result.output.strip() == "(set)"
+    assert "ENV_SECRET_TOK" not in result.output
+
+
+def test_config_set_secret_prompts_when_value_omitted(runner, isolated_config):
+    result = runner.invoke(cli, ["config", "set", "notify.telegram.bot_token"], input="PROMPTED\n")
+    assert result.exit_code == 0, result.output
+    assert tokenstore.load_secret(tokenstore.TG_BOT_TOKEN_KEY) == "PROMPTED"
+    assert "PROMPTED" not in result.output
+
+
+def test_config_set_non_secret_missing_value_is_usage_error(runner, isolated_config):
+    result = runner.invoke(cli, ["config", "set", "location.radius_m"])
+    assert result.exit_code == 2
+
+
+def test_config_set_preserves_verbatim_strings(runner, isolated_config):
+    for key, val in [
+        ("notify.ntfy.topic", "1e5"),
+        ("api.prov_id", "0118"),
+        ("notify.ntfy.topic", "true"),
+    ]:
+        res = runner.invoke(cli, ["config", "set", key, val])
+        assert res.exit_code == 0, res.output
+        raw = cfg.read_raw(isolated_config / "config.toml")
+        assert cfg.get_value(raw, key) == val
+        assert isinstance(cfg.get_value(raw, key), str)
+
+
+def test_config_set_channels_parsing_and_validation(runner, isolated_config):
+    # Empty string -> empty list
+    res = runner.invoke(cli, ["config", "set", "notify.channels", ""])
+    assert res.exit_code == 0, res.output
+    raw = cfg.read_raw(isolated_config / "config.toml")
+    assert cfg.get_value(raw, "notify.channels") == []
+    assert cfg.load_settings().channels == ()
+
+    # Single channel -> stored as list, not string
+    res = runner.invoke(cli, ["config", "set", "notify.channels", "telegram"])
+    assert res.exit_code == 0, res.output
+    raw = cfg.read_raw(isolated_config / "config.toml")
+    assert cfg.get_value(raw, "notify.channels") == ["telegram"]
+
+    # Unknown channel rejected
+    res = runner.invoke(cli, ["config", "set", "notify.channels", "pigeon"])
+    assert isinstance(res.exception, ConfigError)
+
+
+def test_config_set_validates_ranges(runner, isolated_config):
+    for key, bad in [
+        ("defaults.interval_sec", "0"),
+        ("defaults.interval_sec", "14"),
+        ("defaults.window_min", "0"),
+        ("location.radius_m", "0"),
+        ("location.radius_m", "-5"),
+        ("location.lat", "95"),
+        ("location.lat", "nan"),
+        ("defaults.min_fuel", "105"),
+    ]:
+        res = runner.invoke(cli, ["config", "set", "--", key, bad])
+        assert isinstance(res.exception, ConfigError), (key, bad, res.output)
+        assert key in str(res.exception)
+
+
+def test_config_set_and_list_escape_rich_markup(runner, isolated_config):
+    res_set = runner.invoke(cli, ["config", "set", "notify.ntfy.topic", "[/green]topic"])
+    assert res_set.exit_code == 0, res_set.output
+    res_list = runner.invoke(cli, ["config", "list"])
+    assert res_list.exit_code == 0, res_list.output
+    assert "[/green]topic" in res_list.output
