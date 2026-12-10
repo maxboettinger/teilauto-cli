@@ -65,9 +65,13 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
         )
 
     try:
+        token = app.token
+        active_token = token if (token is not None and not token.is_expired()) else None
         with app.client() as client:
 
             def fetch():
+                if active_token is not None and active_token.is_expired():
+                    raise AuthRequiredError("Token expired.")
                 start = datetime.now().astimezone()
                 end = add_duration(start, timedelta(minutes=window_min))
                 return find_cars(
