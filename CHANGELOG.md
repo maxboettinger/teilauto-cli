@@ -36,6 +36,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can reset it.
 - `auth login` reports a wrong password as "Invalid email or password".
 - `bookings list` no longer crashes on timestamps without an offset.
+- Future local times use the system zone's offset for that date: in winter,
+  `--from 2027-07-01T10:00` booked 11:00 local summer time.
+- Long `watch` and `autobook` runs stop with a notification when the token
+  expires mid-run instead of sending an expired token.
+- `auth logout` no longer reports success when the keyring refused or the
+  user cancelled the delete.
+- The Telegram bot token is redacted from HTTP logs, and login errors never
+  echo the response body.
+- Old config files with numeric `prov_id` or `chat_id` load again;
+  `config list --json` never prints `NaN`.
+- Terminal control characters from API text are stripped before output.
+- Telegram batches longer than 4096 characters are split; notifiers treat
+  redirects as failures; `autobook` closes its notifier connections.
+- A booking POST that answers 404 exits 4.
 - Car-type filtering now matches case-insensitively: the live API reports the
   free-floating type as `cityflitzer`, not `cityFlitzer`, which made
   `cars list` and `autobook` match zero cars.
