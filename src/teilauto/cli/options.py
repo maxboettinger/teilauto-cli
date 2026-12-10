@@ -1,11 +1,32 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 import rich_click as click
 
 from teilauto.core.config import Settings
 from teilauto.core.timeparse import parse_duration, parse_time
+
+MIN_INTERVAL_SEC = 15  # polling etiquette floor for watch and autobook
+
+
+class FiniteFloatRange(click.FloatRange):
+    """FloatRange that also rejects nan and inf (FloatRange lets nan through)."""
+
+    def convert(self, value, param, ctx):
+        rv = super().convert(value, param, ctx)
+        if not math.isfinite(rv):
+            self.fail(f"{value!r} is not a finite number.", param, ctx)
+        return rv
+
+
+LATITUDE = FiniteFloatRange(-90.0, 90.0)
+LONGITUDE = FiniteFloatRange(-180.0, 180.0)
+RADIUS_M = click.IntRange(min=1)
+FUEL_PERCENT = FiniteFloatRange(0.0, 100.0)
+INTERVAL_SEC = click.IntRange(min=MIN_INTERVAL_SEC)
+WINDOW_MIN = click.IntRange(min=1)
 
 
 def json_option(f):
@@ -16,13 +37,13 @@ def location_options(f):
     f = click.option(
         "--radius",
         "radius_m",
-        type=int,
+        type=RADIUS_M,
         default=None,
         metavar="METRES",
         help="Search radius in metres (default: config).",
     )(f)
-    f = click.option("--lng", type=float, default=None, help="Longitude (default: config).")(f)
-    f = click.option("--lat", type=float, default=None, help="Latitude (default: config).")(f)
+    f = click.option("--lng", type=LONGITUDE, default=None, help="Longitude (default: config).")(f)
+    f = click.option("--lat", type=LATITUDE, default=None, help="Latitude (default: config).")(f)
     return f
 
 
