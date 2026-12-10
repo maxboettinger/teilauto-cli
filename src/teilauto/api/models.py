@@ -29,6 +29,12 @@ def _optional_float(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _optional_str(value: object) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    return str(value)
+
+
 @dataclass(frozen=True)
 class Car:
     id: str
@@ -167,10 +173,10 @@ class BillDocument:
     @classmethod
     def from_api(cls, data: dict) -> BillDocument:
         return cls(
-            reference=data.get("reference"),
-            base64_string=data.get("base64String"),
-            mime_type=data.get("mimeType"),
-            file_name=data.get("fileName"),
+            reference=_optional_str(data.get("reference")),
+            base64_string=_optional_str(data.get("base64String")),
+            mime_type=_optional_str(data.get("mimeType")),
+            file_name=_optional_str(data.get("fileName")),
         )
 
 
@@ -186,6 +192,9 @@ class Bill:
 
     @classmethod
     def from_api(cls, data: dict) -> Bill:
+        bill_id = data.get("id")
+        if type(bill_id) not in (str, int) or not str(bill_id).strip():
+            raise ApiError("Response did not contain a usable bill ID.")
         # Wire shape: the amount is integer cents in `sum.grossAmount` and the
         # currency is a top-level bill field. A Price-style nested `sum.gross`
         # is tolerated as fallback.
@@ -196,14 +205,15 @@ class Bill:
             gross = total.get("gross") or {}
             amount = gross.get("amount")
             currency = gross.get("currency") or currency
+        cents = _optional_float(amount)
         document = data.get("billDocument")
         return cls(
-            id=str(data.get("id")),
-            bill_number=data.get("billNumber"),
-            bill_date=data.get("billDate"),
-            gross_amount=amount / 100 if amount is not None else None,
-            currency=currency,
-            document=BillDocument.from_api(document) if document else None,
+            id=str(bill_id),
+            bill_number=_optional_str(data.get("billNumber")),
+            bill_date=_optional_str(data.get("billDate")),
+            gross_amount=cents / 100 if cents is not None else None,
+            currency=_optional_str(currency),
+            document=BillDocument.from_api(document) if isinstance(document, dict) else None,
             raw=data,
         )
 

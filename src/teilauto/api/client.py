@@ -280,7 +280,8 @@ class CantamenClient:
         data = self._request("GET", "/bills", params={"expand": expand, "sort": "-billDate"})
         # Tolerate a wrapped object; the app treats the response as a plain array.
         if isinstance(data, dict):
-            data = data.get("items") or data.get("bills") or []
+            wrapped = data.get("items", data.get("bills"))
+            data = wrapped if isinstance(wrapped, list) else data
         return _parse_objects(data, lambda items: [Bill.from_api(item) for item in items])
 
     def download_bill_document(self, document: BillDocument) -> bytes:
@@ -299,25 +300,31 @@ class CantamenClient:
         A reference on another host (or a redirect to one) is fetched with a
         bare client, so the session token and app key never leave the API.
         """
-        url = self._http.base_url.join(reference)
+        api = self._http.base_url
+        url = api.join(reference)
         try:
-            if url.host == self._http.base_url.host and url.scheme == "https":
+            if url.netloc == api.netloc and url.scheme == api.scheme:
                 resp = self._http.get(url, follow_redirects=False)
+                if resp.status_code == 401:
+                    raise AuthRequiredError()
                 if resp.is_redirect and "location" in resp.headers:
-                    url = url.join(resp.headers["location"])
-                    resp = self._fetch_foreign(url)
+                    resp = self._fetch_foreign(url.join(resp.headers["location"]))
             else:
                 resp = self._fetch_foreign(url)
         except httpx.HTTPError as exc:
             raise ApiError(f"Document download failed: {type(exc).__name__}.") from exc
-        if resp.status_code == 401:
-            raise AuthRequiredError()
         if resp.status_code >= 400 or resp.is_redirect:
             raise ApiError(f"Document download failed (HTTP {resp.status_code}).")
         return resp.content
 
-    def _fetch_foreign(self, url: httpx.URL) -> httpx.Response:
-        if url.scheme != "https":
-            raise ApiError("Refusing to download the bill document over plain HTTP.")
-        with httpx.Client(timeout=self._http.timeout, follow_redirects=True) as bare:
-            return bare.get(url)
+    def _fetch_foreign(self, url: httpx.URL, max_redirects: int = 5) -> httpx.Response:
+        """GET without credentials, HTTPS only on every hop."""
+        with httpx.Client(timeout=self._http.timeout, follow_redirects=False) as bare:
+            for _ in range(max_redirects + 1):
+                if url.scheme != "https":
+                    raise ApiError("Refusing to download the bill document over plain HTTP.")
+                resp = bare.get(url)
+                if not (resp.is_redirect and "location" in resp.headers):
+                    return resp
+                url = url.join(resp.headers["location"])
+        raise ApiError("Document download failed: too many redirects.")

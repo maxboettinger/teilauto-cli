@@ -21,7 +21,7 @@ def _safe_file_name(bill: Bill) -> Path:
     api_name = sanitize_text((bill.document and bill.document.file_name) or "")
     api_name = api_name.replace("\\", "/").rsplit("/", 1)[-1].strip()
     if api_name and api_name not in (".", ".."):
-        return Path(api_name)
+        return Path(api_name if api_name.lower().endswith(".pdf") else f"{api_name}.pdf")
     number = sanitize_text(bill.bill_number or bill.id).replace("/", "-").replace("\\", "-")
     return Path(f"bill-{number}.pdf")
 
@@ -67,7 +67,7 @@ def list_bills(app, year, as_json) -> None:
     "out_path",
     type=click.Path(dir_okay=False, writable=True, path_type=Path),
     default=None,
-    help="Where to write the PDF (default: the bill's own file name).",
+    help="Where to write the PDF (default: the bill's own file name; never overwrites).",
 )
 @click.pass_obj
 def download_bill(app, bill_id, out_path) -> None:
@@ -82,5 +82,10 @@ def download_bill(app, bill_id, out_path) -> None:
         content = client.download_bill_document(bill.document)
     if out_path is None:
         out_path = _safe_file_name(bill)
+        if out_path.exists():
+            raise click.UsageError(
+                f"{escape(str(out_path))} already exists; "
+                "pass --out to choose where to write the bill."
+            )
     out_path.write_bytes(content)
     console.print(f"[green]✓ Saved[/green] {escape(str(out_path))} ({len(content)} bytes)")

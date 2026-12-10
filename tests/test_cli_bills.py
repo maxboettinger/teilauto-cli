@@ -195,3 +195,75 @@ def test_bills_list_rejects_non_list_response(runner, logged_in, respx_mock):
     respx_mock.get(f"{BASE_URL}/bills").mock(return_value=httpx.Response(200, json="oops"))
     result = runner.invoke(cli, ["bills", "list"])
     assert isinstance(result.exception, ApiError)
+
+
+def test_bills_download_never_overwrites_without_out(
+    runner, logged_in, respx_mock, bills_json, tmp_path, monkeypatch
+):
+    doc = {"base64String": "JVBERi10ZXN0", "fileName": ".bashrc"}
+    respx_mock.get(f"{BASE_URL}/bills").mock(
+        return_value=httpx.Response(200, json=_with_document(bills_json, doc))
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".bashrc.pdf").write_text("keep")
+    result = runner.invoke(cli, ["bills", "download", "r-2"])
+    assert result.exit_code == 2
+    assert (tmp_path / ".bashrc.pdf").read_text() == "keep"
+    assert not (tmp_path / ".bashrc").exists()
+
+
+def test_bills_download_foreign_redirect_to_http_is_refused(
+    runner, logged_in, respx_mock, bills_json
+):
+    doc = {"reference": "https://docs.example/bill.pdf", "fileName": "b.pdf"}
+    respx_mock.get(f"{BASE_URL}/bills").mock(
+        return_value=httpx.Response(200, json=_with_document(bills_json, doc))
+    )
+    respx_mock.get("https://docs.example/bill.pdf").mock(
+        return_value=httpx.Response(302, headers={"location": "http://docs.example/plain.pdf"})
+    )
+    result = runner.invoke(cli, ["bills", "download", "r-2"])
+    assert isinstance(result.exception, ApiError)
+
+
+def test_bills_download_other_port_on_api_host_gets_no_token(
+    runner, logged_in, respx_mock, bills_json, tmp_path
+):
+    doc = {"reference": "https://de1.cantamen.de:8443/doc.pdf", "fileName": "b.pdf"}
+    respx_mock.get(f"{BASE_URL}/bills").mock(
+        return_value=httpx.Response(200, json=_with_document(bills_json, doc))
+    )
+    other = respx_mock.get("https://de1.cantamen.de:8443/doc.pdf").mock(
+        return_value=httpx.Response(200, content=b"%PDF")
+    )
+    result = runner.invoke(cli, ["bills", "download", "r-2", "--out", str(tmp_path / "b.pdf")])
+    assert result.exit_code == 0, result.output
+    assert "authorization" not in other.calls.last.request.headers
+
+
+def test_bills_list_survives_wrong_field_types(runner, logged_in, respx_mock):
+    body = (
+        b'[{"id": "r-1", "billDate": 20260101, "billNumber": ["x"], "currency": "EUR",'
+        b' "sum": {"grossAmount": NaN}, "billDocument": {"base64String": 5}}]'
+    )
+    respx_mock.get(f"{BASE_URL}/bills").mock(
+        return_value=httpx.Response(200, content=body, headers={"content-type": "application/json"})
+    )
+    result = runner.invoke(cli, ["bills", "list", "--year", "2026"])
+    assert result.exit_code == 0, result.output
+    table = runner.invoke(cli, ["bills", "list"])
+    assert table.exit_code == 0, table.output
+
+
+def test_bills_list_rejects_error_object(runner, logged_in, respx_mock):
+    respx_mock.get(f"{BASE_URL}/bills").mock(
+        return_value=httpx.Response(200, json={"message": "nope"})
+    )
+    result = runner.invoke(cli, ["bills", "list"])
+    assert isinstance(result.exception, ApiError)
+
+
+def test_bills_list_rejects_bill_without_id(runner, logged_in, respx_mock):
+    respx_mock.get(f"{BASE_URL}/bills").mock(return_value=httpx.Response(200, json=[{}]))
+    result = runner.invoke(cli, ["bills", "list"])
+    assert isinstance(result.exception, ApiError)
