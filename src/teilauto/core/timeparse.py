@@ -76,8 +76,12 @@ def parse_duration(text: str) -> timedelta:
     """Parse '30m', '2h', '1h30m', '45min' or a bare number of minutes."""
     t = text.strip().lower()
     if t.isdigit():
-        return timedelta(minutes=int(t))
-    m = _DURATION.fullmatch(t)
-    if not m or (m.group(1) is None and m.group(2) is None):
-        raise ValueError(f"Cannot parse duration: {text!r}. Try '30m', '2h' or '1h30m'.")
-    return timedelta(hours=int(m.group(1) or 0), minutes=int(m.group(2) or 0))
+        delta = timedelta(minutes=int(t))
+    else:
+        m = _DURATION.fullmatch(t)
+        if not m or (m.group(1) is None and m.group(2) is None):
+            raise ValueError(f"Cannot parse duration: {text!r}. Try '30m', '2h' or '1h30m'.")
+        delta = timedelta(hours=int(m.group(1) or 0), minutes=int(m.group(2) or 0))
+    if delta <= timedelta(0):
+        raise ValueError(f"Duration must be positive: {text!r}.")
+    return delta

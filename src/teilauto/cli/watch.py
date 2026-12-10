@@ -6,7 +6,13 @@ from datetime import datetime, timedelta
 import rich_click as click
 
 from teilauto.api.errors import AuthRequiredError
-from teilauto.cli.options import location_options, resolve_location
+from teilauto.cli.options import (
+    FUEL_PERCENT,
+    INTERVAL_SEC,
+    WINDOW_MIN,
+    location_options,
+    resolve_location,
+)
 from teilauto.output.render import console, err_console
 from teilauto.services.availability import describe, find_cars
 from teilauto.services.notify import build_notifiers, send_all
@@ -17,7 +23,7 @@ from teilauto.services.watcher import watch
 @location_options
 @click.option(
     "--min-fuel",
-    type=float,
+    type=FUEL_PERCENT,
     default=None,
     metavar="PERCENT",
     help="Ignore cars below this fuel level (default: config).",
@@ -25,14 +31,14 @@ from teilauto.services.watcher import watch
 @click.option(
     "--window",
     "window_min",
-    type=int,
+    type=WINDOW_MIN,
     default=None,
     metavar="MINUTES",
     help="Booking window tested for availability (default: config).",
 )
 @click.option(
     "--interval",
-    type=int,
+    type=INTERVAL_SEC,
     default=None,
     metavar="SECONDS",
     help="Seconds between polls (default: config).",

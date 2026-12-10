@@ -4,6 +4,7 @@ import rich_click as click
 
 from teilauto.api.models import CITYFLITZER_TYPE
 from teilauto.cli.options import (
+    FUEL_PERCENT,
     json_option,
     location_options,
     resolve_location,
@@ -36,7 +37,7 @@ def cars() -> None:
 )
 @click.option(
     "--min-fuel",
-    type=float,
+    type=FUEL_PERCENT,
     default=None,
     metavar="PERCENT",
     help="Hide cars below this fuel level (default: config).",

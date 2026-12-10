@@ -5,10 +5,8 @@ from datetime import datetime
 
 import rich_click as click
 
-from teilauto.core.config import Settings
+from teilauto.core.config import MIN_INTERVAL_SEC, Settings
 from teilauto.core.timeparse import parse_duration, parse_time
-
-MIN_INTERVAL_SEC = 15  # polling etiquette floor for watch and autobook
 
 
 class FiniteFloatRange(click.FloatRange):

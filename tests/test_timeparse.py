@@ -81,3 +81,9 @@ def test_durations(text, expected):
 def test_bad_duration_raises():
     with pytest.raises(ValueError, match="Cannot parse duration"):
         parse_duration("soon")
+
+
+@pytest.mark.parametrize("bad", ["0", "0m", "0h", "0h0m", "-5m", "-10"])
+def test_zero_or_negative_duration_rejected(bad):
+    with pytest.raises(ValueError):
+        parse_duration(bad)

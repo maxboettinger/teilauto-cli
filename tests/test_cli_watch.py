@@ -89,3 +89,30 @@ def test_watch_notifies_before_reraising_auth_error(
     assert "auth" in ntfy_route.calls.last.request.content.decode().lower() or (
         "token" in ntfy_route.calls.last.request.content.decode().lower()
     )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["watch", "--interval", "0"],
+        ["watch", "--interval", "14"],
+        ["watch", "--window", "0"],
+        ["watch", "--radius", "-10"],
+        ["watch", "--min-fuel", "105"],
+        ["watch", "--min-fuel", "nan"],
+    ],
+)
+def test_watch_rejects_invalid_options(runner, isolated_config, one_cycle, args):
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 2
+
+
+def test_cars_list_rejects_invalid_options(runner, isolated_config):
+    for args in [
+        ["cars", "list", "--radius", "-1"],
+        ["cars", "list", "--min-fuel", "-5"],
+        ["cars", "list", "--min-fuel", "150"],
+        ["cars", "list", "--for", "0"],
+    ]:
+        result = runner.invoke(cli, args)
+        assert result.exit_code == 2, (args, result.output)
