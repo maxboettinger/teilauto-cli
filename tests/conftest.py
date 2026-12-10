@@ -21,6 +21,16 @@ def poi_json():
     return load_fixture("pointsofinterest.json")
 
 
+def covering_proposals(proposals: list[dict], request) -> list[dict]:
+    """Proposals whose timeRange covers the start/end the request asked for.
+
+    Mirrors the live API, which returns ranges covering the requested window.
+    """
+    start = request.url.params["start"]
+    end = request.url.params["end"]
+    return [{**p, "timeRange": {"start": start, "end": end}} for p in proposals]
+
+
 @pytest.fixture
 def proposals_json():
     return load_fixture("bookingproposals.json")
