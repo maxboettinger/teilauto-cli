@@ -3,16 +3,27 @@ from __future__ import annotations
 from pathlib import Path
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.errors import ApiError, NotFoundError
 from teilauto.api.models import Bill
 from teilauto.cli.options import json_option
 from teilauto.output.json_out import print_json
-from teilauto.output.render import bills_table, console
+from teilauto.output.render import bills_table, console, sanitize_text
 
 
 def _bill_year(bill: Bill) -> str | None:
     return bill.bill_date[:4] if bill.bill_date and len(bill.bill_date) >= 4 else None
+
+
+def _safe_file_name(bill: Bill) -> Path:
+    """A plain file name in the current directory; API-supplied paths are cut to their name."""
+    api_name = sanitize_text((bill.document and bill.document.file_name) or "")
+    api_name = api_name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if api_name and api_name not in (".", ".."):
+        return Path(api_name)
+    number = sanitize_text(bill.bill_number or bill.id).replace("/", "-").replace("\\", "-")
+    return Path(f"bill-{number}.pdf")
 
 
 def totals_by_currency(bills: list[Bill]) -> dict[str, float]:
@@ -70,7 +81,6 @@ def download_bill(app, bill_id, out_path) -> None:
             raise ApiError(f"Bill {bill_id} has no document attached.")
         content = client.download_bill_document(bill.document)
     if out_path is None:
-        name = bill.document.file_name or f"bill-{bill.bill_number or bill.id}.pdf"
-        out_path = Path(name)
+        out_path = _safe_file_name(bill)
     out_path.write_bytes(content)
-    console.print(f"[green]✓ Saved[/green] {out_path} ({len(content)} bytes)")
+    console.print(f"[green]✓ Saved[/green] {escape(str(out_path))} ({len(content)} bytes)")

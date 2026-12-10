@@ -141,7 +141,7 @@ def bills_table(bills: list[Bill], totals: dict[str, float]) -> Table:
     table = Table(
         title="Bills",
         header_style="bold",
-        caption=f"{len(bills)} bill(s) · total {total_text or '—'}",
+        caption=Text(sanitize_text(f"{len(bills)} bill(s) · total {total_text or '—'}")),
     )
     for column in ("ID", "Number", "Date", "Amount"):
         table.add_column(column, justify="right" if column == "Amount" else "left")
@@ -151,7 +151,12 @@ def bills_table(bills: list[Bill], totals: dict[str, float]) -> Table:
             if bill.gross_amount is not None
             else "—"
         )
-        table.add_row(bill.id, bill.bill_number or "—", bill_date_text(bill.bill_date), amount)
+        table.add_row(
+            Text(sanitize_text(bill.id)),
+            Text(sanitize_text(bill.bill_number or "—")),
+            Text(sanitize_text(bill_date_text(bill.bill_date))),
+            Text(sanitize_text(amount)),
+        )
     return table
 
 

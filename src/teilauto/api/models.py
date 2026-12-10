@@ -186,8 +186,8 @@ class Bill:
 
     @classmethod
     def from_api(cls, data: dict) -> Bill:
-        # Wire shape: the amount is integer cents in `sum.grossAmount` and the                              
-        # currency is a top-level bill field. A Price-style nested `sum.gross`                              
+        # Wire shape: the amount is integer cents in `sum.grossAmount` and the
+        # currency is a top-level bill field. A Price-style nested `sum.gross`
         # is tolerated as fallback.
         total = data.get("sum") or {}
         amount = total.get("grossAmount")
