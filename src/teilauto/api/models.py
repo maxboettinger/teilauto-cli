@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from teilauto.api.errors import ApiError
+
 CITYFLITZER_TYPE = "cityFlitzer"
 
 
@@ -99,10 +101,13 @@ class Booking:
 
     @classmethod
     def from_api(cls, data: dict) -> Booking:
+        booking_id = data.get("id")
+        if type(booking_id) not in (str, int) or not str(booking_id).strip():
+            raise ApiError("Response did not contain a usable booking ID.")
         time_range = data.get("timeRange") or {}
         bookee_id = data.get("bookeeId")
         return cls(
-            id=str(data.get("id")),
+            id=str(booking_id),
             bookee_id=str(bookee_id) if bookee_id is not None else None,
             start=time_range.get("start"),
             end=time_range.get("end"),

@@ -15,8 +15,23 @@ class ApiError(TeilautoError):
     pass
 
 
+class TransientApiError(ApiError):
+    """A network or server error on a retryable request."""
+
+
+class AmbiguousBookingError(TeilautoError):
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message,
+            hint="The booking may exist. Check `teilauto bookings list` or the app "
+            "before retrying.",
+        )
+
+
 class RateLimitedError(ApiError):
-    pass
+    def __init__(self, message: str, *, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class AuthRequiredError(TeilautoError):

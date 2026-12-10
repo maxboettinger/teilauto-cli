@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from teilauto.api.errors import (
     ApiError,
     AuthRequiredError,
@@ -112,3 +114,9 @@ def test_price_parses_live_price_incl_items():
     )
     assert price.total == 60.00
     assert price.currency == "EUR"
+
+
+@pytest.mark.parametrize("value", [None, "", " ", False, [], {}])
+def test_booking_id_must_be_usable(value):
+    with pytest.raises(ApiError, match="booking ID"):
+        Booking.from_api({"id": value})
