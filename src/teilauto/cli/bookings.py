@@ -7,7 +7,12 @@ from rich.markup import escape
 
 from teilauto.api.errors import TeilautoError
 from teilauto.api.models import Booking
-from teilauto.cli.options import json_option, resolve_window, window_options
+from teilauto.cli.options import (
+    json_option,
+    resolve_window,
+    validate_window_seconds,
+    window_options,
+)
 from teilauto.core.timeparse import add_duration, parse_duration
 from teilauto.output.json_out import print_json
 from teilauto.output.render import (
@@ -130,11 +135,14 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
             if start_text.strip().lower() == "now":
                 start = _now_local()
                 if until_text:
-                    if end.astimezone(timezone.utc) <= start.astimezone(timezone.utc):
-                        raise click.UsageError("Window end must be after its start.")
+                    validate_window_seconds(start, end)
                 else:
-                    duration = parse_duration(duration_text or f"{default_minutes}m")
-                    end = add_duration(start, duration)
+                    try:
+                        duration = parse_duration(duration_text or f"{default_minutes}m")
+                        end = add_duration(start, duration)
+                    except (ValueError, OverflowError) as exc:
+                        raise click.BadParameter(str(exc)) from exc
+                    validate_window_seconds(start, end)
         booking = client.create_booking(car_id, start, end)
     if as_json:
         print_json(booking)

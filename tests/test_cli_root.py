@@ -152,6 +152,21 @@ def test_resolve_window_duration_across_dst_spring_forward():
     assert end.astimezone(timezone.utc) - start.astimezone(timezone.utc) == timedelta(hours=2)
 
 
+def test_resolve_window_rejects_same_utc_second():
+    with pytest.raises(click.UsageError, match="after its start"):
+        resolve_window(
+            "2027-07-01T10:00:00.100Z", None, "2027-07-01T10:00:00.900Z", default_minutes=30
+        )
+
+
+def test_resolve_window_oversized_duration_is_usage_error(runner, isolated_config):
+    with pytest.raises(click.BadParameter):
+        resolve_window("now", "99999999999999h", None, default_minutes=30)
+
+    res = runner.invoke(cli, ["cars", "list", "--for", "99999999999999h"])
+    assert res.exit_code == 2
+
+
 def test_main_escapes_rich_markup_in_error_and_hint(monkeypatch, capsys, isolated_config):
     from teilauto.api.errors import ApiError
 

@@ -228,3 +228,111 @@ def test_cancel_json_output_and_requires_yes(runner, logged_in, respx_mock):
     assert del_route.called
     data = json.loads(res_ok.stdout)
     assert data == {"id": "b-1", "cancelled": True}
+
+
+def test_create_summer_date_from_winter_now_posts_summer_utc_offset(
+    runner, logged_in, respx_mock, monkeypatch, bookings_json
+):
+    import os
+    import sys
+    import time
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    post = respx_mock.post(f"{BASE_URL}/bookings").mock(
+        return_value=httpx.Response(200, json=bookings_json[0])
+    )
+    bookings_mod = sys.modules["teilauto.cli.bookings"]
+
+    old_tz = os.environ.get("TZ")
+    has_tzset = hasattr(time, "tzset")
+    if has_tzset:
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+        winter_now = datetime(2027, 1, 15, 10, 0, tzinfo=timezone(timedelta(hours=1)))
+    else:
+        winter_now = datetime(2027, 1, 15, 10, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+
+    try:
+        monkeypatch.setattr(bookings_mod, "_now_local", lambda: winter_now)
+        res = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-07-01T10:00",
+                "--for",
+                "2h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        body = json.loads(post.calls.last.request.content)
+        assert body["timeRange"]["start"] == "2027-07-01T08:00:00.000Z"
+        assert body["timeRange"]["end"] == "2027-07-01T10:00:00.000Z"
+
+        res_gap = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-03-28T02:30",
+                "--for",
+                "1h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res_gap.exit_code == 2
+
+        res_fold = runner.invoke(
+            cli,
+            [
+                "bookings",
+                "create",
+                "111",
+                "--from",
+                "2027-10-31T02:30",
+                "--for",
+                "1h",
+                "--yes",
+                "--json",
+            ],
+        )
+        assert res_fold.exit_code == 2
+    finally:
+        if has_tzset:
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+
+
+def test_create_from_now_post_prompt_rejects_same_second_window(
+    runner, logged_in, respx_mock, monkeypatch, poi_json, prices_json
+):
+    import sys
+    from datetime import datetime, timezone
+
+    bookee = poi_json[0]["places"][0]["bookees"][0] | {"place": poi_json[0]["places"][0]}
+    respx_mock.get(f"{BASE_URL}/bookees/111").mock(return_value=httpx.Response(200, json=bookee))
+    respx_mock.get(f"{BASE_URL}/prices").mock(return_value=httpx.Response(200, json=prices_json))
+    post = respx_mock.post(f"{BASE_URL}/bookings")
+
+    bookings_mod = sys.modules["teilauto.cli.bookings"]
+    t1 = datetime(2027, 6, 10, 12, 0, 0, 100_000, tzinfo=timezone.utc)
+    t2 = datetime(2027, 6, 10, 12, 0, 1, 100_000, tzinfo=timezone.utc)
+    times = iter([t1, t2])
+    monkeypatch.setattr(bookings_mod, "_now_local", lambda: next(times))
+
+    res = runner.invoke(
+        cli, ["bookings", "create", "111", "--until", "2027-06-10T12:00:01.900Z"], input="y\n"
+    )
+    assert res.exit_code == 2
+    assert not post.called

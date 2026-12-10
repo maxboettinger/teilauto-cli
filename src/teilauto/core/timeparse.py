@@ -8,6 +8,13 @@ _BARE_HHMM = re.compile(r"(\d{1,2}):(\d{2})")
 _DURATION = re.compile(r"(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?")
 
 
+def _zone_of(dt: datetime | None) -> tzinfo | None:
+    """Return a real timezone database zone from `dt`, or None for naive / fixed offsets."""
+    if dt is not None and dt.tzinfo is not None and not isinstance(dt.tzinfo, timezone):
+        return dt.tzinfo
+    return None
+
+
 def _localize_naive(naive: datetime, tz: tzinfo | None, raw_text: str) -> datetime:
     """Attach `tz` (or system local timezone when `tz` is None), rejecting DST gaps & folds."""
     if tz is not None:
@@ -63,7 +70,7 @@ def parse_time(text: str, *, now: datetime | None = None) -> datetime:
     local times unless an explicit UTC offset is given.
     """
     explicit_now = now is not None
-    tz = now.tzinfo if explicit_now else None
+    tz = _zone_of(now)
     now = now if explicit_now else datetime.now().astimezone()
     stripped = text.strip()
     t = stripped.lower()
@@ -74,7 +81,7 @@ def parse_time(text: str, *, now: datetime | None = None) -> datetime:
         day, hh, mm = m.group(1), int(m.group(2)), int(m.group(3))
         if hh > 23 or mm > 59:
             raise ValueError(f"Cannot parse time: {text!r} (hour 0-23, minute 0-59)")
-        base = now if explicit_now else datetime.now()
+        base = (now if tz is not None else now.astimezone()) if explicit_now else datetime.now()
         candidate = _hhmm_candidate(base, hh, mm, day)
         return _localize_naive(candidate, tz, text)
     iso_text = stripped
@@ -103,7 +110,7 @@ def parse_end_time(text: str, *, start: datetime, now: datetime | None = None) -
         hh, mm = int(m.group(1)), int(m.group(2))
         if hh > 23 or mm > 59:
             raise ValueError(f"Cannot parse time: {text!r} (hour 0-23, minute 0-59)")
-        tz = now.tzinfo if now is not None else None
+        tz = _zone_of(now) or _zone_of(start)
         local_start = start.astimezone(tz) if tz is not None else start.astimezone()
         start_naive = local_start.replace(tzinfo=None)
         candidate = start_naive.replace(hour=hh, minute=mm, second=0, microsecond=0)

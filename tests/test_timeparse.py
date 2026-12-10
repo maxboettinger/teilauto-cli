@@ -1,13 +1,33 @@
 from __future__ import annotations
 
+import os
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from teilauto.core.timeparse import parse_duration, parse_time
+from teilauto.core.timeparse import parse_duration, parse_end_time, parse_time
 
-NOW = datetime(2026, 7, 12, 15, 0, tzinfo=timezone(timedelta(hours=2)))
+NOW = datetime(2026, 7, 12, 15, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+
+
+@contextmanager
+def _system_tz(name: str):
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset not available on this platform")
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
 
 
 def test_now():
@@ -135,3 +155,23 @@ def test_add_duration_on_utc_timeline_across_dst():
     )
     assert end_autumn.hour == 2 and end_autumn.minute == 30
     assert end_autumn.utcoffset() == timedelta(hours=1)
+
+
+def test_fixed_offset_now_uses_system_zone_for_future_dst_and_gaps():
+    with _system_tz("Europe/Berlin"):
+        # Mimics datetime.now().astimezone() in Berlin winter (fixed +01:00 offset)
+        winter_now = datetime(2027, 1, 15, 10, 0, tzinfo=timezone(timedelta(hours=1)))
+        summer = parse_time("2027-07-01T10:00", now=winter_now)
+        assert summer.utcoffset() == timedelta(hours=2)
+        assert summer.astimezone(timezone.utc) == datetime(2027, 7, 1, 8, 0, tzinfo=timezone.utc)
+
+        summer_end = parse_end_time("12:00", start=summer, now=winter_now)
+        assert summer_end.utcoffset() == timedelta(hours=2)
+        assert summer_end.astimezone(timezone.utc) == datetime(
+            2027, 7, 1, 10, 0, tzinfo=timezone.utc
+        )
+
+        with pytest.raises(ValueError, match="does not exist"):
+            parse_time("2027-03-28T02:30", now=winter_now)
+        with pytest.raises(ValueError, match="ambiguous"):
+            parse_time("2027-10-31T02:30", now=winter_now)
