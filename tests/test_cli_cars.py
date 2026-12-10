@@ -4,6 +4,7 @@ import json
 
 import httpx
 
+from conftest import covering_proposals
 from teilauto.api.client import BASE_URL
 from teilauto.cli import cli
 
@@ -13,7 +14,9 @@ def _mock_search(respx_mock, poi_json, proposals_json):
         return_value=httpx.Response(200, json=poi_json)
     )
     respx_mock.get(f"{BASE_URL}/bookingproposals").mock(
-        return_value=httpx.Response(200, json=proposals_json)
+        side_effect=lambda request: httpx.Response(
+            200, json=covering_proposals(proposals_json, request)
+        )
     )
 
 
