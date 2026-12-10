@@ -124,9 +124,10 @@ def test_watch_never_sleeps_below_one_second_during_polling():
     assert sleeps == [1, 1]
 
 
-def test_watch_honors_rate_limit_and_caps_sleep_at_deadline():
+@pytest.mark.parametrize("remaining", [42, 60])
+def test_watch_does_not_sleep_when_rate_limit_reaches_deadline(remaining):
     now = datetime(2026, 12, 10, tzinfo=timezone.utc)
-    deadline = now + timedelta(seconds=42)
+    deadline = now + timedelta(seconds=remaining)
     sleeps = []
     calls = []
 
@@ -142,8 +143,22 @@ def test_watch_honors_rate_limit_and_caps_sleep_at_deadline():
     ticks = list(watch(fetch, interval=15, sleeper=advance, deadline=deadline, clock=lambda: now))
     assert len(ticks) == 1
     assert ticks[0].error == "rate limited"
-    assert sleeps == [42]
+    assert sleeps == []
     assert len(calls) == 1
+
+
+def test_watch_does_not_sleep_when_interval_reaches_deadline():
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    sleeps = []
+    ticks = watch(
+        lambda: [],
+        interval=15,
+        sleeper=sleeps.append,
+        deadline=now + timedelta(seconds=15),
+        clock=lambda: now,
+    )
+    assert len(list(islice(ticks, 2))) == 1
+    assert sleeps == []
 
 
 def test_watch_skips_first_poll_after_deadline():

@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
+from typing import NoReturn
 
 import rich_click as click
 from rich.markup import escape
@@ -29,11 +30,11 @@ from teilauto.cli.options import (
     resolve_location,
 )
 from teilauto.core.config import config_dir
-from teilauto.core.timeparse import parse_duration, parse_time
+from teilauto.core.timeparse import add_duration, parse_duration, parse_time
 from teilauto.output.json_out import print_json
-from teilauto.output.render import console, err_console, kv_panel
+from teilauto.output.render import console, err_console, format_local, kv_panel
 from teilauto.services.availability import CarAvailability, describe, find_cars
-from teilauto.services.notify import build_notifiers, send_all
+from teilauto.services.notify import build_notifiers, close_all, send_all
 from teilauto.services.watcher import AvailabilityPoll, watch
 
 DEFAULT_DURATION = "1h"
@@ -43,11 +44,11 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _display_time(value: datetime) -> str:
+def _confirmation_time(value: datetime) -> str:
     local = value.astimezone()
     tomorrow = _now().astimezone().date() + timedelta(days=1)
     suffix = " (tomorrow)" if local.date() == tomorrow else ""
-    return local.strftime("%A %Y-%m-%d %H:%M %z") + suffix
+    return f"{local:%A} {format_local(local)}{suffix}"
 
 
 @contextmanager
@@ -87,10 +88,8 @@ def _is_cancelled(booking: Booking) -> bool:
     return "cancelled" in state or "canceled" in state
 
 
-def _check_existing_bookings(client: CantamenClient, *, allow_existing: bool) -> None:
+def _check_existing_bookings(client: CantamenClient) -> None:
     bookings = client.list_bookings()
-    if allow_existing:
-        return
     now = _now()
     for booking in bookings:
         if _is_cancelled(booking):
@@ -220,6 +219,8 @@ def autobook_cmd(
         raise click.UsageError("--for and --until are mutually exclusive.")
     try:
         fixed_end = parse_time(until_text) if until_text else None
+        if fixed_end is not None:
+            fixed_end = fixed_end.astimezone(timezone.utc).replace(microsecond=0)
         deadline = parse_time(deadline_text) if deadline_text else None
         duration = parse_duration(duration_text or DEFAULT_DURATION)
     except (ValueError, OverflowError) as exc:
@@ -240,6 +241,16 @@ def autobook_cmd(
         for error in send_all(notifiers, title, message):
             err_console.print(f"[red]notify failed:[/red] {escape(str(error))}")
 
+    def stop(error: TeilautoError, title: str, message: str | None = None) -> NoReturn:
+        if not as_json:
+            err_console.print(f"[red]Error:[/red] {escape(str(error))}")
+            if error.hint:
+                err_console.print(f"[dim]{escape(error.hint)}[/dim]")
+        notify(title, str(error) if message is None else message)
+        if as_json:
+            raise error
+        raise click.exceptions.Exit(error.exit_code)
+
     def finish(
         status: str, ca: CarAvailability | None = None, booking: Booking | None = None
     ) -> None:
@@ -248,8 +259,8 @@ def autobook_cmd(
 
     def run(client: CantamenClient) -> None:
         if cutoff is None or _now() < cutoff:
-            if not dry_run:
-                _check_existing_bookings(client, allow_existing=allow_existing)
+            if not dry_run and not allow_existing:
+                _check_existing_bookings(client)
             notify(
                 "teilauto autobook", f"🤖 Autobook started (radius {radius_m} m, every {interval}s)"
             )
@@ -261,11 +272,17 @@ def autobook_cmd(
         def minimum_sleep() -> float:
             return retry_after
 
+        def check_token(now: datetime) -> None:
+            token = app.token
+            if token is not None and token.is_expired(now):
+                raise AuthRequiredError("Token expired.")
+
         def fetch() -> AvailabilityPoll:
             nonlocal retry_after
             retry_after = 0.0
             start = _now()
-            end = fixed_end if fixed_end is not None else start + duration
+            check_token(start)
+            end = fixed_end if fixed_end is not None else add_duration(start, duration)
             # The API receives timestamps to the second. Carry that exact window to the POST.
             start = start.replace(microsecond=0)
             end = end.astimezone(timezone.utc).replace(microsecond=0)
@@ -320,17 +337,17 @@ def autobook_cmd(
                     finish("dry_run", ca)
                     notify("teilauto dry-run", f"🤖 {message}")
                     return
+                check_token(now)
                 try:
                     booking = _create_or_reconcile(client, car_id, start, end)
                 except RateLimitedError as exc:
                     retry_after = exc.retry_after or 0.0
                     err_console.print(f"[yellow]{escape(str(exc))}[/yellow]")
                     break
-                except AmbiguousBookingError as exc:
+                except AmbiguousBookingError:
                     message = f"Booking outcome unknown for {describe(ca)} — check the app"
                     finish("unknown", ca)
-                    notify("Autobook stopped", message)
-                    raise AmbiguousBookingError(message) from exc
+                    stop(AmbiguousBookingError(message), "Autobook stopped")
                 except ApiError as exc:
                     failed_counts[car_id] = failed_counts.get(car_id, 0) + 1
                     err_console.print(
@@ -353,47 +370,52 @@ def autobook_cmd(
         if not successful_poll:
             message = "No successful poll before the deadline."
             finish("error")
-            notify("Autobook gave up", message)
-            raise ApiError(message)
-        message = "Deadline reached — no matching car was booked."
-        if fixed_end is not None and cutoff == fixed_end.astimezone(timezone.utc):
+            stop(ApiError(message), "Autobook gave up")
+        if cutoff is not None and _now() < cutoff:
+            message = "No matching car was booked. No further poll fits before the cutoff."
+        elif fixed_end is not None and cutoff == fixed_end:
             message = "The --until time has passed — nothing left to book."
+        else:
+            message = "Deadline reached — no matching car was booked."
         finish("no_match")
-        notify("Autobook gave up", f"⏰ {message}")
-        raise NoMatchError(message)
+        stop(NoMatchError(message), "Autobook gave up", f"⏰ {message}")
 
     with (
         nullcontext() if dry_run else _autobook_lock(),
         app.client() if dry_run else app.require_auth_client() as client,
     ):
         notifiers = build_notifiers(settings)
-        if not notifiers and not app.quiet and not as_json:
-            err_console.print(
-                "[yellow]No notification channels configured — printing to terminal only.[/yellow]"
-            )
-        if not yes:
-            existing = "allowed" if allow_existing else "blocks autobook"
-            console.print(
-                kv_panel(
-                    "Autobook criteria",
-                    {
-                        "location": f"{lat}, {lng} (±{radius_m} m)",
-                        "window": (
-                            f"until {_display_time(fixed_end)}"
-                            if fixed_end is not None
-                            else duration_text or DEFAULT_DURATION
-                        ),
-                        "min fuel": f"{min_fuel:.0f}%",
-                        "deadline": _display_time(deadline) if deadline is not None else "—",
-                        "mode": "DRY RUN" if dry_run else "books immediately",
-                        "existing bookings": "unchecked in dry-run" if dry_run else existing,
-                    },
-                )
-            )
-            click.confirm("Start autobook with these criteria?", abort=True)
         try:
+            if not notifiers and not app.quiet and not as_json:
+                err_console.print(
+                    "[yellow]No notification channels configured"
+                    " — printing to terminal only.[/yellow]"
+                )
+            if not yes:
+                existing = "allowed" if allow_existing else "blocks autobook"
+                console.print(
+                    kv_panel(
+                        "Autobook criteria",
+                        {
+                            "location": f"{lat}, {lng} (±{radius_m} m)",
+                            "window": (
+                                f"until {_confirmation_time(fixed_end)}"
+                                if fixed_end is not None
+                                else duration_text or DEFAULT_DURATION
+                            ),
+                            "min fuel": f"{min_fuel:.0f}%",
+                            "deadline": _confirmation_time(deadline)
+                            if deadline is not None
+                            else "—",
+                            "mode": "DRY RUN" if dry_run else "books immediately",
+                            "existing bookings": "unchecked in dry-run" if dry_run else existing,
+                        },
+                    )
+                )
+                click.confirm("Start autobook with these criteria?", abort=True)
             run(client)
-        except AuthRequiredError:
+        except AuthRequiredError as error:
             message = "Autobook stopped: login expired"
-            notify(message, message)
-            raise
+            stop(error, message, message)
+        finally:
+            close_all(notifiers)
