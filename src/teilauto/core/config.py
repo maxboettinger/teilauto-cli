@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -290,7 +291,14 @@ def validate_value(key: str, value: object) -> object:
     if key in ("api.key", "api.prov_id"):
         if not isinstance(value, (str, int)) or isinstance(value, bool) or not str(value).strip():
             raise ConfigError(f"Invalid config value for {key}: must not be empty.", hint=hint)
-        return str(value).strip()
+        text = str(value).strip()
+        # Both values are sent in HTTP headers or bodies that httpx encodes as ASCII.
+        if not re.fullmatch(r"[\x21-\x7e]+", text):
+            raise ConfigError(
+                f"Invalid config value for {key}: only printable ASCII without spaces.",
+                hint=hint,
+            )
+        return text
     default = get_value(DEFAULTS, key)
     if isinstance(default, bool):
         if not isinstance(value, bool):

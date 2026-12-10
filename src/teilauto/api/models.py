@@ -248,10 +248,13 @@ class Provider:
 
     @classmethod
     def from_api(cls, data: dict) -> Provider:
+        provider_id = _optional_str(data.get("id"))
+        if not provider_id or not provider_id.strip():
+            raise ApiError("Response did not contain a usable provider ID.")
         return cls(
-            id=str(data.get("id")),
-            abbrev=data.get("abbrev"),
-            name=data.get("name"),
+            id=provider_id,
+            abbrev=_optional_str(data.get("abbrev")),
+            name=_optional_str(data.get("name")),
         )
 
 

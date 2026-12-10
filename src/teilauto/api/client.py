@@ -246,7 +246,7 @@ class CantamenClient:
         data = self._request(
             "GET", "/providers", params={"expand": "remark", "action": "CUSTOMER_LOGIN"}
         )
-        return [Provider.from_api(item) for item in data or []]
+        return _parse_objects(data, lambda items: [Provider.from_api(item) for item in items])
 
     # -- member actions ------------------------------------------------------
 

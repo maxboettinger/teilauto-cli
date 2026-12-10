@@ -80,3 +80,12 @@ def test_providers_list_renders_markup_in_names_literally(runner, isolated_confi
     result = runner.invoke(cli, ["providers", "list"])
     assert result.exit_code == 0, result.output
     assert "[red]Y[/red]" in result.output
+
+
+def test_providers_list_rejects_malformed_responses(runner, isolated_config, respx_mock):
+    from teilauto.api.errors import ApiError
+
+    for body in ({"error": "x"}, ["a"], [{"name": "no id"}]):
+        respx_mock.get(f"{BASE_URL}/providers").mock(return_value=httpx.Response(200, json=body))
+        result = runner.invoke(cli, ["providers", "list"])
+        assert isinstance(result.exception, ApiError), body

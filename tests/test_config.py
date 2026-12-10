@@ -219,3 +219,9 @@ def test_empty_api_values_are_rejected(config_home, monkeypatch, key):
     monkeypatch.setenv("TEILAUTO_" + key.replace(".", "_").upper(), "  ")
     with pytest.raises(ConfigError, match="must not be empty"):
         cfg.load_settings()
+
+
+def test_non_ascii_api_key_is_rejected(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_KEY", "schlüssel")
+    with pytest.raises(ConfigError, match="printable ASCII"):
+        cfg.load_settings()
