@@ -38,7 +38,7 @@ def auth() -> None:
 @click.pass_obj
 def login(app, login_name: str, password: str) -> None:
     """Authenticate once; the returned token is valid for about 90 days."""
-    with CantamenClient(api_key=app.settings.api_key, verbose=app.verbose) as client:
+    with CantamenClient(api_key=app.settings.request_api_key, verbose=app.verbose) as client:
         try:
             info = client.login(login_name, password, prov_id=app.settings.prov_id)
         except AuthRequiredError as exc:

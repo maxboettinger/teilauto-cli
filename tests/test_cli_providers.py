@@ -4,7 +4,7 @@ import json
 
 import httpx
 
-from teilauto.api.client import API_KEY, BASE_URL
+from teilauto.api.client import BASE_URL, UMBRELLA_API_KEY, WEBSITE_API_KEY
 from teilauto.cli import cli
 
 
@@ -51,7 +51,7 @@ def test_providers_list_uses_default_umbrella_key(
     )
     result = runner.invoke(cli, ["providers", "list"])
     assert result.exit_code == 0, result.output
-    assert route.calls.last.request.headers["x-api-key"] == API_KEY
+    assert route.calls.last.request.headers["x-api-key"] == UMBRELLA_API_KEY
 
 
 def test_providers_list_honors_api_key_config(
@@ -89,3 +89,28 @@ def test_providers_list_rejects_malformed_responses(runner, isolated_config, res
         respx_mock.get(f"{BASE_URL}/providers").mock(return_value=httpx.Response(200, json=body))
         result = runner.invoke(cli, ["providers", "list"])
         assert isinstance(result.exception, ApiError), body
+
+
+def test_cars_list_for_default_operator_uses_website_key(
+    runner, isolated_config, respx_mock, poi_json
+):
+    poi = respx_mock.get(f"{BASE_URL}/pointsofinterest").mock(
+        return_value=httpx.Response(200, json=poi_json)
+    )
+    respx_mock.get(f"{BASE_URL}/bookingproposals").mock(return_value=httpx.Response(200, json=[]))
+    runner.invoke(cli, ["cars", "list", "--json"])
+    assert poi.calls.last.request.headers["x-api-key"] == WEBSITE_API_KEY
+
+
+def test_login_for_other_operator_uses_umbrella_key(
+    runner, isolated_config, respx_mock, token_json, monkeypatch
+):
+    monkeypatch.setenv("TEILAUTO_API_PROV_ID", "19")
+    route = respx_mock.post(f"{BASE_URL}/tokens").mock(
+        return_value=httpx.Response(200, json=token_json)
+    )
+    result = runner.invoke(cli, ["auth", "login"], input="12345\nsecret\n")
+    assert result.exit_code == 0, result.output
+    request = route.calls.last.request
+    assert request.headers["x-api-key"] == UMBRELLA_API_KEY
+    assert json.loads(request.content)["provId"] == "19"

@@ -165,7 +165,7 @@ then environment overrides:
 | `defaults.window_min` | `30` | Default booking/search window length in minutes. |
 | `defaults.interval_sec` | `120` | Default poll interval for `watch`/`autobook`, in seconds (minimum 15). |
 | `api.prov_id` | `'118'` | Your operator's Cantamen provider id (default: teilauto Mitteldeutschland) — see `teilauto providers list`. |
-| `api.key` | (Carsharing Deutschland app key) | App-level `x-api-key` sent with every request. The default covers all teilauto regions and most German Cantamen-based operators; rarely needs changing. |
+| `api.key` | `''` | App-level `x-api-key` sent with every request. Empty picks it from `api.prov_id`: the teilauto website key for `118` (the only key that shows CityFlitzers), the Carsharing Deutschland app key for every other operator. Rarely needs changing. |
 | `notify.channels` | `[]` | Active notification channels: `telegram`, `ntfy`, or both. |
 | `notify.telegram.chat_id` | `''` | Telegram chat/user id to message. |
 | `notify.ntfy.topic` | `''` | ntfy.sh topic to publish to. |
@@ -201,10 +201,13 @@ teilauto config set api.prov_id 19         # e.g. teilAuto Neckar-Alb (Tübingen
 teilauto auth login                        # log in against that operator
 ```
 
-Two things to know: the login is your account email or customer number
-(Kundennummer) — regional operators commonly use the Kundennummer — and after
+Three things to know. The login is your account email or customer number
+(Kundennummer); regional operators commonly use the Kundennummer. After
 changing `api.prov_id` (or `api.key`) you need a fresh `teilauto auth login`,
-since the session token belongs to the operator it was issued for.
+since the session token belongs to the operator it was issued for. The app key
+follows `api.prov_id`: other operators use the Carsharing Deutschland app key,
+which allows their login but does not show teilauto's free-floating
+CityFlitzers, so keep `118` for CityFlitzers.
 
 ## JSON output & scripting
 
@@ -232,10 +235,12 @@ teilauto-cli talks to the Cantamen `casirest/v3` backend at
 `buchen.teilauto.net` booking site and the teilAuto / Carsharing Deutschland
 Android apps, reverse-engineered from their traffic and app bundles. Every
 request carries a public `x-api-key` that identifies the *app*, not a user, so
-it's not treated as a secret here. The default is the Carsharing Deutschland
-umbrella app's key, whose login-eligible operator set covers every teilauto
-region and most other German Cantamen-based operators (override with the
-`api.key` config). Member actions (login, creating/cancelling bookings) use a
+it's not treated as a secret here. The key decides what the backend shows and
+who may log in: the `buchen.teilauto.net` key shows CityFlitzers but allows
+login only for operator `118`; the Carsharing Deutschland app key allows login
+for every teilauto region and most other German Cantamen-based operators but
+hides CityFlitzers. The CLI picks the first for `118` and the second for any
+other `api.prov_id` (override with the `api.key` config). Member actions (login, creating/cancelling bookings) use a
 session token from `POST /tokens`, scoped to the operator selected via
 `api.prov_id`. None of this is an official, documented, or supported API — see
 Responsible use below.

@@ -35,13 +35,24 @@ from teilauto.api.models import (
     unavailabilities_from_api,
 )
 
-# Public app key of the "Carsharing Deutschland" umbrella app (cantamen GmbH).
-# It identifies the app (not a user); its login-eligible operator set is a
-# superset covering every teilauto region plus most German Cantamen-based
-# operators, so one key serves all users. Override via config `api.key`.
-API_KEY = "ada76fb4-0561-40dd-50b4-2b780fb28a5f"
+# Public app keys. Each identifies an app, not a user, and decides what the
+# backend shows and which operators' customers may log in.
+# buchen.teilauto.net frontend: sees CityFlitzers, allows login only for 118.
+WEBSITE_API_KEY = "6b4d4759-8fd1-b25a-c099-09c2af9c70ce"
+# "Carsharing Deutschland" umbrella app (cantamen GmbH): allows login for every
+# teilauto region and most German Cantamen-based operators, but the backend
+# hides free-floating CityFlitzers from it (checked live 2026-12-10).
+UMBRELLA_API_KEY = "ada76fb4-0561-40dd-50b4-2b780fb28a5f"
+API_KEY = WEBSITE_API_KEY
 BASE_URL = "https://de1.cantamen.de/casirest/v3"
 PROV_ID = "118"  # teilauto/CityFlitzer Mitteldeutschland
+
+
+def default_api_key(prov_id: str) -> str:
+    """The app key for an operator when config `api.key` is not set."""
+    return WEBSITE_API_KEY if prov_id == PROV_ID else UMBRELLA_API_KEY
+
+
 T = TypeVar("T")
 
 

@@ -19,7 +19,7 @@ def test_defaults_when_no_file(config_home):
     assert s.channels == ()
     assert s.ntfy_server == "https://ntfy.sh"
     assert s.prov_id == "118"
-    assert s.api_key == "ada76fb4-0561-40dd-50b4-2b780fb28a5f"
+    assert s.api_key == ""
 
 
 def test_env_override_api_key(config_home, monkeypatch):
@@ -207,18 +207,26 @@ def test_effective_config_rejects_nan(config_home):
         cfg.effective_config()
 
 
-def test_default_api_key_and_prov_id_come_from_the_client(config_home):
-    from teilauto.api.client import API_KEY, PROV_ID
+def test_api_key_follows_prov_id_unless_set(config_home, monkeypatch):
+    from teilauto.api.client import PROV_ID, UMBRELLA_API_KEY, WEBSITE_API_KEY
 
     s = cfg.load_settings()
-    assert (s.api_key, s.prov_id) == (API_KEY, PROV_ID)
+    assert (s.prov_id, s.request_api_key) == (PROV_ID, WEBSITE_API_KEY)
+    monkeypatch.setenv("TEILAUTO_API_PROV_ID", "19")
+    assert cfg.load_settings().request_api_key == UMBRELLA_API_KEY
+    monkeypatch.setenv("TEILAUTO_API_KEY", "custom")
+    assert cfg.load_settings().request_api_key == "custom"
 
 
-@pytest.mark.parametrize("key", ["api.key", "api.prov_id"])
-def test_empty_api_values_are_rejected(config_home, monkeypatch, key):
-    monkeypatch.setenv("TEILAUTO_" + key.replace(".", "_").upper(), "  ")
+def test_empty_prov_id_is_rejected(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_PROV_ID", "  ")
     with pytest.raises(ConfigError, match="must not be empty"):
         cfg.load_settings()
+
+
+def test_blank_api_key_means_automatic(config_home, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_API_KEY", "  ")
+    assert cfg.load_settings().api_key == ""
 
 
 def test_non_ascii_api_key_is_rejected(config_home, monkeypatch):

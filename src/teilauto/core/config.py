@@ -10,7 +10,7 @@ from pathlib import Path
 import platformdirs
 import tomli_w
 
-from teilauto.api.client import API_KEY, PROV_ID
+from teilauto.api.client import PROV_ID, default_api_key
 from teilauto.api.errors import ConfigError
 
 try:
@@ -24,7 +24,7 @@ VALID_CHANNELS: frozenset[str] = frozenset({"telegram", "ntfy"})
 DEFAULTS: dict = {
     "location": {"lat": 51.3455, "lng": 12.3821, "radius_m": 500},
     "defaults": {"min_fuel": 0.0, "window_min": 30, "interval_sec": 120},
-    "api": {"prov_id": PROV_ID, "key": API_KEY},
+    "api": {"prov_id": PROV_ID, "key": ""},
     "notify": {
         "channels": [],
         "telegram": {"chat_id": ""},
@@ -289,9 +289,15 @@ def validate_value(key: str, value: object) -> object:
     if key == "notify.channels":
         return _normalize_channels(value)
     if key in ("api.key", "api.prov_id"):
-        if not isinstance(value, (str, int)) or isinstance(value, bool) or not str(value).strip():
-            raise ConfigError(f"Invalid config value for {key}: must not be empty.", hint=hint)
+        if value is None and key == "api.key":
+            return ""
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            raise ConfigError(f"Invalid config value for {key}: expected a string.", hint=hint)
         text = str(value).strip()
+        if not text and key == "api.key":
+            return ""  # empty means: pick the key from api.prov_id
+        if not text:
+            raise ConfigError(f"Invalid config value for {key}: must not be empty.", hint=hint)
         # Both values are sent in HTTP headers or bodies that httpx encodes as ASCII.
         if not re.fullmatch(r"[\x21-\x7e]+", text):
             raise ConfigError(
@@ -379,6 +385,11 @@ class Settings:
     tg_chat_id: str
     ntfy_topic: str
     ntfy_server: str
+
+    @property
+    def request_api_key(self) -> str:
+        """`api.key` when set, else the app key that fits `api.prov_id`."""
+        return self.api_key or default_api_key(self.prov_id)
 
 
 def load_settings(path: Path | None = None) -> Settings:
