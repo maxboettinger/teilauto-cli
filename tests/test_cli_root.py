@@ -107,3 +107,46 @@ def test_main_ctrl_c_exits_130(monkeypatch, capsys, isolated_config):
 
 def test_local_time_unparseable_returns_dash():
     assert local_time("not-a-date") == "—"
+
+
+def test_resolve_window_until_relative_to_start():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    berlin = ZoneInfo("Europe/Berlin")
+    # 09:00 now; --from "tomorrow 08:00" --until 10:00 -> tomorrow 08:00..10:00
+    now_morning = datetime(2027, 6, 10, 9, 0, tzinfo=berlin)
+    start, end = resolve_window(
+        "tomorrow 08:00", None, "10:00", default_minutes=30, now=now_morning
+    )
+    assert start == datetime(2027, 6, 11, 8, 0, tzinfo=berlin)
+    assert end == datetime(2027, 6, 11, 10, 0, tzinfo=berlin)
+
+    # 14:00 now; --from "today 13:50" --until 13:55 -> 5 minutes, not ~24h
+    now_afternoon = datetime(2027, 6, 10, 14, 0, tzinfo=berlin)
+    start, end = resolve_window("today 13:50", None, "13:55", default_minutes=30, now=now_afternoon)
+    assert start == datetime(2027, 6, 10, 13, 50, tzinfo=berlin)
+    assert end == datetime(2027, 6, 10, 13, 55, tzinfo=berlin)
+    assert end - start == timedelta(minutes=5)
+
+    # Overnight bare HH:MM rolls +1 day relative to start
+    start, end = resolve_window("today 23:00", None, "01:00", default_minutes=30, now=now_afternoon)
+    assert start == datetime(2027, 6, 10, 23, 0, tzinfo=berlin)
+    assert end == datetime(2027, 6, 11, 1, 0, tzinfo=berlin)
+
+    # Explicit "today" in --until is NOT treated as bare HH:MM
+    with pytest.raises(click.UsageError, match="after its start"):
+        resolve_window("tomorrow 08:00", None, "today 10:00", default_minutes=30, now=now_morning)
+
+
+def test_resolve_window_duration_across_dst_spring_forward():
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    berlin = ZoneInfo("Europe/Berlin")
+    now = datetime(2027, 3, 27, 12, 0, tzinfo=berlin)
+    start, end = resolve_window("2027-03-28T01:30", "2h", None, default_minutes=30, now=now)
+    assert start == datetime(2027, 3, 28, 1, 30, tzinfo=berlin)
+    assert end.hour == 4 and end.minute == 30
+    assert end.utcoffset() == timedelta(hours=2)
+    assert end.astimezone(timezone.utc) - start.astimezone(timezone.utc) == timedelta(hours=2)

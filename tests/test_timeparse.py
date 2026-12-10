@@ -87,3 +87,51 @@ def test_bad_duration_raises():
 def test_zero_or_negative_duration_rejected(bad):
     with pytest.raises(ValueError):
         parse_duration(bad)
+
+
+def test_nonexistent_spring_dst_time_rejected():
+    berlin = ZoneInfo("Europe/Berlin")
+    now = datetime(2027, 3, 28, 1, 0, tzinfo=berlin)
+    with pytest.raises(ValueError, match="does not exist"):
+        parse_time("2027-03-28T02:30", now=now)
+    with pytest.raises(ValueError, match="does not exist"):
+        parse_time("02:30", now=now)
+
+
+def test_ambiguous_autumn_dst_time_rejected_without_offset():
+    berlin = ZoneInfo("Europe/Berlin")
+    now = datetime(2027, 10, 31, 0, 30, tzinfo=berlin)
+    with pytest.raises(ValueError, match="ambiguous"):
+        parse_time("2027-10-31T02:30", now=now)
+    with pytest.raises(ValueError, match="ambiguous"):
+        parse_time("02:30", now=now)
+
+    # Explicit UTC offsets are accepted
+    first = parse_time("2027-10-31T02:30+02:00", now=now)
+    second = parse_time("2027-10-31T02:30+01:00", now=now)
+    assert first.utcoffset() == timedelta(hours=2)
+    assert second.utcoffset() == timedelta(hours=1)
+    assert (second - first) == timedelta(hours=1)
+
+
+def test_add_duration_on_utc_timeline_across_dst():
+    from teilauto.core.timeparse import add_duration
+
+    berlin = ZoneInfo("Europe/Berlin")
+    # Spring forward: 2027-03-28 02:00 -> 03:00 in Europe/Berlin
+    start_spring = datetime(2027, 3, 28, 1, 30, tzinfo=berlin)
+    end_spring = add_duration(start_spring, timedelta(hours=2))
+    assert (end_spring.astimezone(timezone.utc) - start_spring.astimezone(timezone.utc)) == (
+        timedelta(hours=2)
+    )
+    assert end_spring.hour == 4 and end_spring.minute == 30
+    assert end_spring.utcoffset() == timedelta(hours=2)
+
+    # Fall back: 2027-10-31 03:00 -> 02:00 in Europe/Berlin
+    start_autumn = datetime(2027, 10, 31, 1, 30, tzinfo=berlin)
+    end_autumn = add_duration(start_autumn, timedelta(hours=2))
+    assert (end_autumn.astimezone(timezone.utc) - start_autumn.astimezone(timezone.utc)) == (
+        timedelta(hours=2)
+    )
+    assert end_autumn.hour == 2 and end_autumn.minute == 30
+    assert end_autumn.utcoffset() == timedelta(hours=1)

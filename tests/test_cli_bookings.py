@@ -94,3 +94,21 @@ def test_cancel_with_yes(runner, logged_in, respx_mock):
     assert result.exit_code == 0, result.output
     assert route.called
     assert "cancelled" in result.output.lower()
+
+
+def test_create_confirmation_panel_includes_date_and_utc_offset(
+    runner, logged_in, respx_mock, poi_json, prices_json
+):
+    import re
+
+    bookee = poi_json[0]["places"][0]["bookees"][0] | {"place": poi_json[0]["places"][0]}
+    respx_mock.get(f"{BASE_URL}/bookees/111").mock(return_value=httpx.Response(200, json=bookee))
+    respx_mock.get(f"{BASE_URL}/prices").mock(return_value=httpx.Response(200, json=prices_json))
+    result = runner.invoke(
+        cli,
+        ["bookings", "create", "111", "--from", "2027-03-28T01:30+01:00", "--for", "2h"],
+        input="n\n",
+    )
+    # Confirmation panel must render date + UTC offset (+HH:MM / -HH:MM)
+    offsets = re.findall(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2}", result.output)
+    assert len(offsets) >= 2, result.output

@@ -21,6 +21,26 @@ def fuel_text(fuel: float | None) -> Text:
     return Text(f"{fuel:.0f}%", style=style)
 
 
+def format_local(dt: datetime) -> str:
+    """Render an aware datetime in local time with date and UTC offset."""
+    local = dt.astimezone()
+    offset = local.strftime("%z")
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    return f"{local.strftime('%Y-%m-%d %H:%M')} {offset}".rstrip()
+
+
+def local_time_with_offset(iso: str | None) -> str:
+    """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M ±HH:MM'."""
+    if not iso:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return "—"
+    return format_local(dt)
+
+
 def local_time(iso: str | None) -> str:
     """Render an API ISO/Z timestamp as local '%Y-%m-%d %H:%M'."""
     if not iso:

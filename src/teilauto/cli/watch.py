@@ -13,6 +13,7 @@ from teilauto.cli.options import (
     location_options,
     resolve_location,
 )
+from teilauto.core.timeparse import add_duration
 from teilauto.output.render import console, err_console
 from teilauto.services.availability import describe, find_cars
 from teilauto.services.notify import build_notifiers, send_all
@@ -66,7 +67,7 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
 
         def fetch():
             start = datetime.now().astimezone()
-            end = start + timedelta(minutes=window_min)
+            end = add_duration(start, timedelta(minutes=window_min))
             return find_cars(
                 client,
                 lat=lat,

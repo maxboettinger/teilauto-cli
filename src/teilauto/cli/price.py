@@ -5,7 +5,7 @@ import rich_click as click
 from teilauto.api.client import iso_utc
 from teilauto.cli.options import json_option, resolve_window, window_options
 from teilauto.output.json_out import print_json
-from teilauto.output.render import console, kv_panel
+from teilauto.output.render import console, format_local, kv_panel
 
 
 @click.command()
@@ -36,8 +36,8 @@ def price(app, car_id, start_text, duration_text, until_text, as_json) -> None:
         kv_panel(
             f"Price for car {car_id}",
             {
-                "from": start.strftime("%Y-%m-%d %H:%M"),
-                "until": end.strftime("%Y-%m-%d %H:%M"),
+                "from": format_local(start),
+                "until": format_local(end),
                 "total": total,
             },
         )

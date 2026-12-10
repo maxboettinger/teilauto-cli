@@ -8,7 +8,7 @@ from teilauto.api.errors import TeilautoError
 from teilauto.api.models import Booking
 from teilauto.cli.options import json_option, resolve_window, window_options
 from teilauto.output.json_out import print_json
-from teilauto.output.render import bookings_table, console, kv_panel, local_time
+from teilauto.output.render import bookings_table, console, format_local, kv_panel, local_time
 
 
 def _is_past(booking: Booking) -> bool:
@@ -97,8 +97,8 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
                     "Confirm booking",
                     {
                         "car": f"{car.name} ({car.plate or car.id})",
-                        "from": start.strftime("%Y-%m-%d %H:%M"),
-                        "until": end.strftime("%Y-%m-%d %H:%M"),
+                        "from": format_local(start),
+                        "until": format_local(end),
                         "price": price_line,
                     },
                 )
