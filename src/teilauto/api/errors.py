@@ -15,6 +15,10 @@ class ApiError(TeilautoError):
     pass
 
 
+class InvalidTimeRangeError(TeilautoError, ValueError):
+    exit_code = 2
+
+
 class TransientApiError(ApiError):
     """A network or server error on a retryable request."""
 

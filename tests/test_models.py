@@ -46,6 +46,29 @@ def test_cars_from_poi(poi_json):
     )
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (51, 51.0),
+        ("51.5", 51.5),
+        ("bad", None),
+        (True, None),
+        ([], None),
+        ("inf", None),
+        (float("nan"), None),
+    ],
+)
+def test_car_normalizes_numeric_fields(value, expected):
+    car = Car.from_bookee(
+        {
+            "id": "111",
+            "fuelLevel": value,
+            "place": {"geoCoordinate": {"latitude": value, "longitude": value}},
+        }
+    )
+    assert (car.fuel, car.lat, car.lng) == (expected, expected, expected)
+
+
 def test_proposal_from_api(proposals_json):
     p = Proposal.from_api(proposals_json[0])
     assert p.bookee_id == "111"
