@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import rich_click as click
 
 from teilauto.api.client import CantamenClient
@@ -84,3 +86,8 @@ def logout() -> None:
     """Delete the stored session token."""
     tokenstore.delete_token()
     console.print("Logged out — token removed.")
+    if os.getenv("TEILAUTO_TOKEN"):
+        console.print(
+            "[yellow]Note:[/yellow] TEILAUTO_TOKEN is set in your environment "
+            "and still provides a session token."
+        )

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from keyring.errors import NoKeyringError
 
 from teilauto.core import tokenstore as _tokenstore
 from teilauto.core.tokenstore import StoredToken
@@ -58,13 +59,13 @@ def unavailabilities_json():
 
 class _NoKeyring:
     def set_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
     def get_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
     def delete_password(self, *a):
-        raise RuntimeError("no keyring in tests")
+        raise NoKeyringError("no keyring in tests")
 
 
 @pytest.fixture

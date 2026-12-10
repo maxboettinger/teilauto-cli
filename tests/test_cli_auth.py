@@ -93,3 +93,31 @@ def test_login_401_gives_clear_credentials_error(runner, isolated_config, respx_
     assert isinstance(result.exception, AuthRequiredError)
     assert result.exception.exit_code == 3
     assert "invalid email or password" in str(result.exception).lower()
+
+
+def test_logout_warns_when_env_token_still_set(runner, logged_in, monkeypatch):
+    monkeypatch.setenv("TEILAUTO_TOKEN", "env-tok-123")
+    result = runner.invoke(cli, ["auth", "logout"])
+    assert result.exit_code == 0, result.output
+    assert "TEILAUTO_TOKEN" in result.output
+
+
+def test_logout_fails_when_keyring_delete_fails(runner, isolated_config, monkeypatch):
+    from teilauto.api.errors import ConfigError
+
+    class _FailingDeleteKeyring:
+        def delete_password(self, *a):
+            raise RuntimeError("dbus timeout")
+
+    monkeypatch.setattr(tokenstore, "keyring", _FailingDeleteKeyring())
+    result = runner.invoke(cli, ["auth", "logout"])
+    assert isinstance(result.exception, ConfigError)
+    assert result.exception.exit_code == 1
+    assert "dbus timeout" in str(result.exception)
+
+
+def test_logout_succeeds_with_corrupt_secrets_file(runner, isolated_config):
+    (isolated_config / "secrets.json").write_text("{{{bad", encoding="utf-8")
+    result = runner.invoke(cli, ["auth", "logout"])
+    assert result.exit_code == 0, result.output
+    assert tokenstore.load_token() is None
