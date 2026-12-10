@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.errors import TeilautoError
 from teilauto.api.models import Booking
@@ -109,7 +110,7 @@ def create_booking(app, car_id, start_text, duration_text, until_text, yes, as_j
     if as_json:
         print_json(booking)
         return
-    console.print(f"[green]✓ Booked.[/green] Booking id: {booking.id}")
+    console.print(f"[green]✓ Booked.[/green] Booking id: {escape(str(booking.id))}")
 
 
 @bookings.command("cancel")
@@ -122,4 +123,4 @@ def cancel_booking(app, booking_id, yes) -> None:
         click.confirm(f"Cancel booking {booking_id}?", abort=True)
     with app.require_auth_client() as client:
         client.cancel_booking(booking_id)
-    console.print(f"[green]✓ Booking {booking_id} cancelled.[/green]")
+    console.print(f"[green]✓ Booking {escape(booking_id)} cancelled.[/green]")

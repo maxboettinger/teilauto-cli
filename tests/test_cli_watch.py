@@ -116,3 +116,24 @@ def test_cars_list_rejects_invalid_options(runner, isolated_config):
     ]:
         result = runner.invoke(cli, args)
         assert result.exit_code == 2, (args, result.output)
+
+
+def test_watch_escapes_rich_markup_in_errors_and_car_names(
+    runner, isolated_config, respx_mock, poi_json, proposals_json, one_cycle
+):
+    import copy
+
+    pois = copy.deepcopy(poi_json)
+    pois[0]["places"][0]["bookees"][0]["displayName"] = "VW [/green]Polo"
+    _mock_search(respx_mock, pois, proposals_json)
+    result = runner.invoke(cli, ["watch"])
+    assert isinstance(result.exception, StopLoop)
+    assert "VW [/green]Polo" in result.output
+
+    # Poll error containing closing markup tag must not raise MarkupError
+    respx_mock.get(f"{BASE_URL}/pointsofinterest").mock(
+        return_value=httpx.Response(500, text="oops [/red] server")
+    )
+    result_err = runner.invoke(cli, ["watch"])
+    assert isinstance(result_err.exception, StopLoop)
+    assert "poll failed" in result_err.stderr

@@ -4,6 +4,7 @@ import sys
 from dataclasses import dataclass, field
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.client import CantamenClient
 from teilauto.api.errors import AuthRequiredError, TeilautoError
@@ -103,9 +104,9 @@ def main() -> None:
         exc.show()
         sys.exit(exc.exit_code)
     except TeilautoError as exc:
-        err_console.print(f"[red]Error:[/red] {exc}")
+        err_console.print(f"[red]Error:[/red] {escape(str(exc))}")
         if exc.hint:
-            err_console.print(f"[dim]{exc.hint}[/dim]")
+            err_console.print(f"[dim]{escape(exc.hint)}[/dim]")
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
         err_console.print("\nStopped.")

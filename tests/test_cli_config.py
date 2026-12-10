@@ -179,3 +179,11 @@ def test_config_set_validates_ranges(runner, isolated_config):
         res = runner.invoke(cli, ["config", "set", "--", key, bad])
         assert isinstance(res.exception, ConfigError), (key, bad, res.output)
         assert key in str(res.exception)
+
+
+def test_config_set_and_list_escape_rich_markup(runner, isolated_config):
+    res_set = runner.invoke(cli, ["config", "set", "notify.ntfy.topic", "[/green]topic"])
+    assert res_set.exit_code == 0, res_set.output
+    res_list = runner.invoke(cli, ["config", "list"])
+    assert res_list.exit_code == 0, res_list.output
+    assert "[/green]topic" in res_list.output

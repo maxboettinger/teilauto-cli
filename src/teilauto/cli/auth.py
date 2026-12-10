@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.client import CantamenClient
 from teilauto.api.errors import AuthRequiredError
@@ -37,7 +38,9 @@ def login(app, email: str, password: str) -> None:
             err.hint = "Check your email and password and try again."
             raise err from exc
     tokenstore.save_token(StoredToken(id=info.id, expiry=info.expiry, customer_id=info.customer_id))
-    console.print(f"[green]✓ Logged in.[/green] Token valid until {local_time(info.expiry)}.")
+    console.print(
+        f"[green]✓ Logged in.[/green] Token valid until {escape(local_time(info.expiry))}."
+    )
 
 
 @auth.command()

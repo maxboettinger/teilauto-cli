@@ -3,7 +3,9 @@ from __future__ import annotations
 import os
 
 import rich_click as click
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from teilauto.api.errors import ConfigError
 from teilauto.cli.options import json_option
@@ -40,7 +42,7 @@ def list_config(as_json: bool) -> None:
     table.add_column("Key")
     table.add_column("Value")
     for key, value in flat.items():
-        table.add_row(key, repr(value))
+        table.add_row(Text(key), Text(repr(value)))
     console.print(table)
 
 
@@ -73,7 +75,7 @@ def set_config(key: str, value: str | None) -> None:
         if value is None:
             value = click.prompt(f"Value for {key}", hide_input=True)
         tokenstore.save_secret(SECRET_KEYS[key], value)
-        console.print(f"[green]✓[/green] {key} stored securely.")
+        console.print(f"[green]✓[/green] {escape(key)} stored securely.")
         return
     if value is None:
         raise click.UsageError(f"Missing argument 'VALUE' for {key}.")
@@ -81,7 +83,7 @@ def set_config(key: str, value: str | None) -> None:
     data = cfg.read_raw()
     cfg.set_value(data, key, parsed)
     cfg.write_raw(data)
-    console.print(f"[green]✓[/green] {key} = {parsed!r}")
+    console.print(f"[green]✓[/green] {escape(key)} = {escape(repr(parsed))}")
 
 
 @config_group.command("unset")
@@ -91,12 +93,12 @@ def unset_config(key: str) -> None:
     _check_key(key)
     if key in SECRET_KEYS:
         tokenstore.delete_secret(SECRET_KEYS[key])
-        console.print(f"[green]✓[/green] {key} removed.")
+        console.print(f"[green]✓[/green] {escape(key)} removed.")
         return
     data = cfg.read_raw()
     cfg.unset_value(data, key)
     cfg.write_raw(data)
-    console.print(f"[green]✓[/green] {key} removed.")
+    console.print(f"[green]✓[/green] {escape(key)} removed.")
 
 
 @config_group.command("path")

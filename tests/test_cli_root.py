@@ -150,3 +150,56 @@ def test_resolve_window_duration_across_dst_spring_forward():
     assert end.hour == 4 and end.minute == 30
     assert end.utcoffset() == timedelta(hours=2)
     assert end.astimezone(timezone.utc) - start.astimezone(timezone.utc) == timedelta(hours=2)
+
+
+def test_main_escapes_rich_markup_in_error_and_hint(monkeypatch, capsys, isolated_config):
+    from teilauto.api.errors import ApiError
+
+    def _markup_boom():
+        raise ApiError("bad [/red] body", hint="hint [/dim] text")
+
+    _register_hidden("_markup_boom", _markup_boom)
+    try:
+        monkeypatch.setattr("sys.argv", ["teilauto", "_markup_boom"])
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 1
+        err = capsys.readouterr().err
+        assert "bad [/red] body" in err
+        assert "hint [/dim] text" in err
+    finally:
+        cli.commands.pop("_markup_boom", None)
+
+
+def test_render_escapes_rich_markup_in_panel_and_tables():
+    from io import StringIO
+
+    from rich.console import Console
+
+    from teilauto.api.models import Booking, Car
+    from teilauto.output.render import bookings_table, car_detail, cars_table, kv_panel
+    from teilauto.services.availability import CarAvailability
+
+    buf = StringIO()
+    con = Console(file=buf, force_terminal=False)
+    car = Car(
+        id="1[/red]",
+        name="VW [/bold]Polo",
+        plate="L-[/green]1",
+        fuel=80.0,
+        car_type="cityFlitzer",
+        lat=51.0,
+        lng=12.0,
+        address="Street [/red] 7",
+    )
+    con.print(kv_panel("Title [/red]", {"k": "v [/dim]"}))
+    con.print(car_detail(car))
+    con.print(cars_table([CarAvailability(car=car, available=True, distance_m=10, free_from=None)]))
+    con.print(
+        bookings_table(
+            [Booking(id="b[/red]", bookee_id="c[/bold]", start=None, end=None, state="OK[/red]")]
+        )
+    )
+    rendered = buf.getvalue()
+    assert "VW [/bold]Polo" in rendered
+    assert "b[/red]" in rendered

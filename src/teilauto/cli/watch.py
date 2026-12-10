@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta
 
 import rich_click as click
+from rich.markup import escape
 
 from teilauto.api.errors import AuthRequiredError
 from teilauto.cli.options import (
@@ -88,13 +89,15 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
             "teilauto watch",
             f"🚗 Watcher started (radius {radius_m} m, every {interval}s)",
         ):
-            err_console.print(f"[red]notify failed:[/red] {error}")
+            err_console.print(f"[red]notify failed:[/red] {escape(error)}")
 
         try:
             for tick in watch(fetch, interval=interval, sleeper=time.sleep):
                 stamp = datetime.now().astimezone().strftime("%H:%M:%S")
                 if tick.error:
-                    err_console.print(f"[dim]{stamp}[/dim] [red]poll failed:[/red] {tick.error}")
+                    err_console.print(
+                        f"[dim]{stamp}[/dim] [red]poll failed:[/red] {escape(tick.error)}"
+                    )
                     continue
                 extra = f", [green]{len(tick.new)} new[/green]" if tick.new else ""
                 console.print(
@@ -102,10 +105,10 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
                 )
                 for ca in tick.new:
                     line = describe(ca)
-                    console.print(f"  [green]★[/green] {line}")
+                    console.print(f"  [green]★[/green] {escape(line)}")
                     for error in send_all(notifiers, "CityFlitzer available", f"🚗 {line}"):
-                        err_console.print(f"[red]notify failed:[/red] {error}")
+                        err_console.print(f"[red]notify failed:[/red] {escape(error)}")
         except AuthRequiredError as exc:
             for error in send_all(notifiers, "teilauto watch stopped", f"🔒 {exc}"):
-                err_console.print(f"[red]notify failed:[/red] {error}")
+                err_console.print(f"[red]notify failed:[/red] {escape(error)}")
             raise
