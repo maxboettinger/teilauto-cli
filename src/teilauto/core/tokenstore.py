@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import keyring
@@ -22,6 +23,24 @@ class StoredToken:
     id: str
     expiry: str | None
     customer_id: str | None
+
+    def is_expired(self, now: datetime | None = None) -> bool:
+        """Return True if the token has a parseable expiry in the past."""
+        if not self.expiry:
+            return False
+        iso = self.expiry.strip()
+        if iso.endswith(("Z", "z")):
+            iso = iso[:-1] + "+00:00"
+        try:
+            exp = datetime.fromisoformat(iso)
+        except ValueError:
+            return False
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        ref = now if now is not None else datetime.now(timezone.utc)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=timezone.utc)
+        return exp <= ref
 
 
 def _secrets_file() -> Path:

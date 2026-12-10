@@ -42,11 +42,14 @@ class AppContext:
 
     def client(self) -> CantamenClient:
         token = self.token
-        return CantamenClient(token_id=token.id if token else None, verbose=self.verbose)
+        token_id = token.id if (token is not None and not token.is_expired()) else None
+        return CantamenClient(token_id=token_id, verbose=self.verbose)
 
     def require_auth_client(self) -> CantamenClient:
         if self.token is None:
             raise AuthRequiredError()
+        if self.token.is_expired():
+            raise AuthRequiredError("Token expired.")
         return CantamenClient(token_id=self.token.id, verbose=self.verbose)
 
 

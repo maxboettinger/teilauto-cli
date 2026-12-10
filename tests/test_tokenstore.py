@@ -87,3 +87,20 @@ def test_load_warns_once_when_fallback_file_exists(config_home, monkeypatch, cap
     tokenstore.load_secret("x")
     err = capsys.readouterr().err
     assert err.count("no usable OS keyring") == 1
+
+
+def test_stored_token_is_expired():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    past = StoredToken(id="t", expiry="2026-10-10T00:00:00.000Z", customer_id="c")
+    future = StoredToken(id="t", expiry="2099-10-10T00:00:00.000Z", customer_id="c")
+    unknown = StoredToken(id="t", expiry=None, customer_id="c")
+    bad = StoredToken(id="t", expiry="not-a-date", customer_id="c")
+    naive_past = StoredToken(id="t", expiry="2026-10-10T00:00:00", customer_id="c")
+
+    assert past.is_expired(now=now) is True
+    assert future.is_expired(now=now) is False
+    assert unknown.is_expired(now=now) is False
+    assert bad.is_expired(now=now) is False
+    assert naive_past.is_expired(now=now) is True

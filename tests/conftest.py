@@ -84,6 +84,6 @@ def isolated_config(tmp_path, monkeypatch):
 @pytest.fixture
 def logged_in(isolated_config):
     _tokenstore.save_token(
-        StoredToken(id="tok-abc123", expiry="2026-10-10T00:00:00.000Z", customer_id="cust-9")
+        StoredToken(id="tok-abc123", expiry="2099-10-10T00:00:00.000Z", customer_id="cust-9")
     )
     return isolated_config

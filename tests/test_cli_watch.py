@@ -71,3 +71,21 @@ def test_watch_reports_failing_startup_notification(
     result = runner.invoke(cli, ["watch"])
     assert isinstance(result.exception, StopLoop)
     assert "notify failed" in result.stderr
+
+
+def test_watch_notifies_before_reraising_auth_error(
+    runner, isolated_config, respx_mock, monkeypatch
+):
+    from teilauto.api.errors import AuthRequiredError
+
+    monkeypatch.setenv("TEILAUTO_NOTIFY_CHANNELS", "ntfy")
+    monkeypatch.setenv("TEILAUTO_NOTIFY_NTFY_TOPIC", "t")
+    respx_mock.get(f"{BASE_URL}/pointsofinterest").mock(return_value=httpx.Response(401))
+    ntfy_route = respx_mock.post("https://ntfy.sh/t").mock(return_value=httpx.Response(200))
+    result = runner.invoke(cli, ["watch"])
+    assert isinstance(result.exception, AuthRequiredError)
+    # 1 startup + 1 auth-stopped notification
+    assert ntfy_route.call_count == 2
+    assert "auth" in ntfy_route.calls.last.request.content.decode().lower() or (
+        "token" in ntfy_route.calls.last.request.content.decode().lower()
+    )

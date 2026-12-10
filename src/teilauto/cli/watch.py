@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import rich_click as click
 
+from teilauto.api.errors import AuthRequiredError
 from teilauto.cli.options import location_options, resolve_location
 from teilauto.output.render import console, err_console
 from teilauto.services.availability import describe, find_cars
@@ -82,17 +83,22 @@ def watch_cmd(app, lat, lng, radius_m, min_fuel, window_min, interval) -> None:
         ):
             err_console.print(f"[red]notify failed:[/red] {error}")
 
-        for tick in watch(fetch, interval=interval, sleeper=time.sleep):
-            stamp = datetime.now().astimezone().strftime("%H:%M:%S")
-            if tick.error:
-                err_console.print(f"[dim]{stamp}[/dim] [red]poll failed:[/red] {tick.error}")
-                continue
-            extra = f", [green]{len(tick.new)} new[/green]" if tick.new else ""
-            console.print(
-                f"[dim]{stamp}[/dim] {tick.nearby} nearby, {tick.available} bookable{extra}"
-            )
-            for ca in tick.new:
-                line = describe(ca)
-                console.print(f"  [green]★[/green] {line}")
-                for error in send_all(notifiers, "CityFlitzer available", f"🚗 {line}"):
-                    err_console.print(f"[red]notify failed:[/red] {error}")
+        try:
+            for tick in watch(fetch, interval=interval, sleeper=time.sleep):
+                stamp = datetime.now().astimezone().strftime("%H:%M:%S")
+                if tick.error:
+                    err_console.print(f"[dim]{stamp}[/dim] [red]poll failed:[/red] {tick.error}")
+                    continue
+                extra = f", [green]{len(tick.new)} new[/green]" if tick.new else ""
+                console.print(
+                    f"[dim]{stamp}[/dim] {tick.nearby} nearby, {tick.available} bookable{extra}"
+                )
+                for ca in tick.new:
+                    line = describe(ca)
+                    console.print(f"  [green]★[/green] {line}")
+                    for error in send_all(notifiers, "CityFlitzer available", f"🚗 {line}"):
+                        err_console.print(f"[red]notify failed:[/red] {error}")
+        except AuthRequiredError as exc:
+            for error in send_all(notifiers, "teilauto watch stopped", f"🔒 {exc}"):
+                err_console.print(f"[red]notify failed:[/red] {error}")
+            raise
