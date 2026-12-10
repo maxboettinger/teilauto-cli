@@ -493,6 +493,24 @@ def test_autobook_displays_api_car_and_notifier_markup_literally(
     assert "[/api-error]" in result.stderr
 
 
+def test_autobook_strips_terminal_control_chars(
+    runner, logged_in, respx_mock, poi_json, proposals_json, clock, monkeypatch
+):
+    poi_json[0]["places"][0]["bookees"][0]["displayName"] = "VW \x1b[31mPolo\x07\x9b2J"
+    _mock_search(respx_mock, poi_json, proposals_json)
+    post = respx_mock.post(f"{BASE_URL}/bookings")
+    post.side_effect = [
+        httpx.Response(409, text="taken \x1b]0;pwned\x07"),
+        httpx.Response(201, json={"id": "b-\x1b[2J1"}),
+    ]
+    monkeypatch.setattr("teilauto.cli.autobook.send_all", lambda *args: ["bad \x9b2J"])
+    result = runner.invoke(cli, ["autobook", "--yes"])
+    assert result.exit_code == 0, result.output
+    for ch in ("\x1b", "\x07", "\x9b"):
+        assert ch not in result.stdout
+        assert ch not in result.stderr
+
+
 def test_autobook_emits_booking_before_notification(
     runner, logged_in, respx_mock, poi_json, proposals_json, monkeypatch
 ):

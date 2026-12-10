@@ -32,12 +32,23 @@ from teilauto.cli.options import (
 from teilauto.core.config import config_dir
 from teilauto.core.timeparse import add_duration, parse_duration, parse_time
 from teilauto.output.json_out import print_json
-from teilauto.output.render import console, err_console, format_local, kv_panel
+from teilauto.output.render import (
+    console,
+    err_console,
+    format_local,
+    kv_panel,
+    sanitize_text,
+)
 from teilauto.services.availability import CarAvailability, describe, find_cars
 from teilauto.services.notify import build_notifiers, close_all, send_all
 from teilauto.services.watcher import AvailabilityPoll, watch
 
 DEFAULT_DURATION = "1h"
+
+
+def _safe(value: object, *, allow_newline: bool = False) -> str:
+    """Untrusted text made safe for Rich: control characters stripped, markup escaped."""
+    return escape(sanitize_text(value, allow_newline=allow_newline))
 
 
 def _now() -> datetime:
@@ -239,13 +250,13 @@ def autobook_cmd(
 
     def notify(title: str, message: str) -> None:
         for error in send_all(notifiers, title, message):
-            err_console.print(f"[red]notify failed:[/red] {escape(str(error))}")
+            err_console.print(f"[red]notify failed:[/red] {_safe(error)}")
 
     def stop(error: TeilautoError, title: str, message: str | None = None) -> NoReturn:
         if not as_json:
-            err_console.print(f"[red]Error:[/red] {escape(str(error))}")
+            err_console.print(f"[red]Error:[/red] {_safe(error, allow_newline=True)}")
             if error.hint:
-                err_console.print(f"[dim]{escape(error.hint)}[/dim]")
+                err_console.print(f"[dim]{_safe(error.hint, allow_newline=True)}[/dim]")
         notify(title, str(error) if message is None else message)
         if as_json:
             raise error
@@ -310,9 +321,7 @@ def autobook_cmd(
         ):
             stamp = _now().astimezone().strftime("%H:%M:%S")
             if tick.error is not None:
-                err_console.print(
-                    f"[dim]{stamp}[/dim] [red]poll failed:[/red] {escape(tick.error)}"
-                )
+                err_console.print(f"[dim]{stamp}[/dim] [red]poll failed:[/red] {_safe(tick.error)}")
                 continue
 
             successful_poll = True
@@ -333,7 +342,7 @@ def autobook_cmd(
                 if dry_run:
                     message = f"Would have booked: {describe(ca)}"
                     if not as_json:
-                        console.print(f"[green]✓ DRY RUN[/green] {escape(message)}")
+                        console.print(f"[green]✓ DRY RUN[/green] {_safe(message)}")
                     finish("dry_run", ca)
                     notify("teilauto dry-run", f"🤖 {message}")
                     return
@@ -342,7 +351,7 @@ def autobook_cmd(
                     booking = _create_or_reconcile(client, car_id, start, end)
                 except RateLimitedError as exc:
                     retry_after = exc.retry_after or 0.0
-                    err_console.print(f"[yellow]{escape(str(exc))}[/yellow]")
+                    err_console.print(f"[yellow]{_safe(exc)}[/yellow]")
                     break
                 except AmbiguousBookingError:
                     message = f"Booking outcome unknown for {describe(ca)} — check the app"
@@ -351,11 +360,11 @@ def autobook_cmd(
                 except ApiError as exc:
                     failed_counts[car_id] = failed_counts.get(car_id, 0) + 1
                     err_console.print(
-                        f"  [yellow]booking failed:[/yellow] {escape(str(exc))} — continuing"
+                        f"  [yellow]booking failed:[/yellow] {_safe(exc)} — continuing"
                     )
                     if failed_counts[car_id] == 3:
                         err_console.print(
-                            f"  [yellow]giving up on[/yellow] {escape(describe(ca))} "
+                            f"  [yellow]giving up on[/yellow] {_safe(describe(ca))} "
                             "after 3 failed booking attempts"
                         )
                     continue
@@ -363,7 +372,7 @@ def autobook_cmd(
                 finish("booked", ca, booking)
                 message = f"Booked {describe(ca)} — booking id {booking.id}"
                 if not as_json:
-                    console.print(f"[green]✓ Booked![/green] {escape(message)}")
+                    console.print(f"[green]✓ Booked![/green] {_safe(message)}")
                 notify("Car booked", f"🚗 {message}")
                 return
 
