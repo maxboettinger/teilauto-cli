@@ -384,10 +384,12 @@ def test_bookings_show_and_list_render_offsets_and_treat_naive_as_utc(
 
     from teilauto.output.render import local_time_with_offset
 
+    # Short state keeps the table under 79 columns: Windows consoles are one
+    # column narrower, and a wrapped cell would split the timestamp.
     fold_booking = {
         "id": "b-fold",
         "bookeeId": "111",
-        "state": "CONFIRMED",
+        "state": "OK",
         "timeRange": {
             "start": "2027-10-31T00:30:00.000Z",
             "end": "2027-10-31T01:30:00.000Z",
@@ -396,7 +398,7 @@ def test_bookings_show_and_list_render_offsets_and_treat_naive_as_utc(
     naive_booking = {
         "id": "b-naive",
         "bookeeId": "111",
-        "state": "CONFIRMED",
+        "state": "OK",
         "timeRange": {
             "start": "2027-07-01T10:00:00",
             "end": "2027-07-01T11:00:00",
