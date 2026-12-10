@@ -91,7 +91,11 @@ def set_value(data: dict, key: str, value: object) -> None:
     parts = key.split(".")
     node = data
     for part in parts[:-1]:
-        node = node.setdefault(part, {})
+        child = node.get(part)
+        if not isinstance(child, dict):
+            child = {}
+            node[part] = child
+        node = child
     node[parts[-1]] = value
 
 
@@ -293,6 +297,8 @@ def validate_value(key: str, value: object) -> object:
     if isinstance(default, str):
         if value is None:
             return ""
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
         if not isinstance(value, str):
             raise ConfigError(
                 f"Invalid config value for {key}: expected a string, got {value!r}.",
@@ -305,10 +311,17 @@ def validate_value(key: str, value: object) -> object:
 def _merged(path: Path | None = None) -> dict:
     merged = copy.deepcopy(DEFAULTS)
 
-    def deep_update(base: dict, extra: dict) -> None:
+    def deep_update(base: dict, extra: dict, prefix: str = "") -> None:
         for name, value in extra.items():
-            if isinstance(value, dict) and isinstance(base.get(name), dict):
-                deep_update(base[name], value)
+            dotted = f"{prefix}{name}"
+            if isinstance(base.get(name), dict):
+                if not isinstance(value, dict):
+                    raise ConfigError(
+                        f"Invalid config section {dotted!r}: expected a table, got {value!r}.",
+                        hint="Fix the config file or delete it to start fresh "
+                        "(`teilauto config path` shows its location).",
+                    )
+                deep_update(base[name], value, f"{dotted}.")
             else:
                 base[name] = value
 
@@ -336,7 +349,7 @@ def _merged(path: Path | None = None) -> dict:
 
 def effective_config(path: Path | None = None) -> dict[str, object]:
     merged = _merged(path)
-    return {key: get_value(merged, key) for key in KNOWN_KEYS}
+    return {key: validate_value(key, get_value(merged, key)) for key in KNOWN_KEYS}
 
 
 @dataclass(frozen=True)
@@ -355,23 +368,17 @@ class Settings:
 
 
 def load_settings(path: Path | None = None) -> Settings:
-    merged = _merged(path)
+    effective = effective_config(path)
     return Settings(
-        lat=validate_value("location.lat", get_value(merged, "location.lat")),
-        lng=validate_value("location.lng", get_value(merged, "location.lng")),
-        radius_m=validate_value("location.radius_m", get_value(merged, "location.radius_m")),
-        min_fuel=validate_value("defaults.min_fuel", get_value(merged, "defaults.min_fuel")),
-        window_min=validate_value("defaults.window_min", get_value(merged, "defaults.window_min")),
-        interval_sec=validate_value(
-            "defaults.interval_sec", get_value(merged, "defaults.interval_sec")
-        ),
-        prov_id=validate_value("api.prov_id", get_value(merged, "api.prov_id")),
-        channels=tuple(validate_value("notify.channels", get_value(merged, "notify.channels"))),
-        tg_chat_id=validate_value(
-            "notify.telegram.chat_id", get_value(merged, "notify.telegram.chat_id") or ""
-        ),
-        ntfy_topic=validate_value(
-            "notify.ntfy.topic", get_value(merged, "notify.ntfy.topic") or ""
-        ),
-        ntfy_server=validate_value("notify.ntfy.server", get_value(merged, "notify.ntfy.server")),
+        lat=effective["location.lat"],
+        lng=effective["location.lng"],
+        radius_m=effective["location.radius_m"],
+        min_fuel=effective["defaults.min_fuel"],
+        window_min=effective["defaults.window_min"],
+        interval_sec=effective["defaults.interval_sec"],
+        prov_id=effective["api.prov_id"],
+        channels=tuple(effective["notify.channels"]),
+        tg_chat_id=effective["notify.telegram.chat_id"],
+        ntfy_topic=effective["notify.ntfy.topic"],
+        ntfy_server=effective["notify.ntfy.server"],
     )

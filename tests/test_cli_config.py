@@ -187,3 +187,38 @@ def test_config_set_and_list_escape_rich_markup(runner, isolated_config):
     res_list = runner.invoke(cli, ["config", "list"])
     assert res_list.exit_code == 0, res_list.output
     assert "[/green]topic" in res_list.output
+
+
+def test_config_list_json_rejects_nan_and_set_unset_repair(runner, isolated_config):
+    toml_path = isolated_config / "config.toml"
+    toml_path.write_text("[defaults]\nmin_fuel = nan\n", encoding="utf-8")
+
+    res_json = runner.invoke(cli, ["config", "list", "--json"])
+    assert isinstance(res_json.exception, ConfigError)
+    assert "defaults.min_fuel" in str(res_json.exception)
+    assert res_json.stdout == ""
+
+    # Repair with `config set`
+    res_set = runner.invoke(cli, ["config", "set", "defaults.min_fuel", "25"])
+    assert res_set.exit_code == 0, res_set.output
+    res_ok = runner.invoke(cli, ["config", "list", "--json"])
+    assert res_ok.exit_code == 0, res_ok.output
+    assert json.loads(res_ok.stdout)["defaults.min_fuel"] == 25.0
+
+    # Repair with `config unset`
+    toml_path.write_text("[defaults]\nmin_fuel = nan\n", encoding="utf-8")
+    res_unset = runner.invoke(cli, ["config", "unset", "defaults.min_fuel"])
+    assert res_unset.exit_code == 0, res_unset.output
+    res_ok2 = runner.invoke(cli, ["config", "list", "--json"])
+    assert res_ok2.exit_code == 0, res_ok2.output
+    assert json.loads(res_ok2.stdout)["defaults.min_fuel"] == 0.0
+
+
+def test_config_set_repairs_non_table_section(runner, isolated_config):
+    (isolated_config / "config.toml").write_text("notify = false\n", encoding="utf-8")
+    res_list = runner.invoke(cli, ["config", "list"])
+    assert isinstance(res_list.exception, ConfigError)
+
+    res_set = runner.invoke(cli, ["config", "set", "notify.channels", "ntfy"])
+    assert res_set.exit_code == 0, res_set.output
+    assert cfg.load_settings().channels == ("ntfy",)
