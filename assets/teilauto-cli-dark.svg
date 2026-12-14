@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"
+     role="img" aria-labelledby="teilauto-title">
+  <title id="teilauto-title">A car seen from above in a parking bay with a green availability bar</title>
+  <path id="bay" fill="none" stroke="#83B5EA" stroke-width="10" stroke-linejoin="round"
+        d="M32 20H15V108H32M96 20H113V108H96"/>
+  <path id="car" fill="#83B5EA" fill-rule="evenodd"
+        d="M39 50Q39 29 49 26Q64 22 79 26Q89 29 89 50V55L95 59V65L89 64V93
+           Q89 104 79 105Q64 107 49 105Q39 104 39 93V64L33 65V59L39 55Z
+           M46 46Q64 41 82 46L78 62Q64 59 50 62Z
+           M50 82Q64 84 78 82L81 93Q64 96 47 93Z"/>
+  <path id="available" fill="#89CB93" d="M46 6H82V15H46Z"/>
+</svg>
