@@ -75,8 +75,10 @@ hour. `--deadline` limits the search. Use `--until` instead of `--for` to fix
 the end of the booking. The earlier cutoff wins. A bare deadline such as
 `18:00` can mean tomorrow if that time has passed.
 
-A dry run stops at the first match. It skips login, the lock and the check
-for existing bookings. It still sends any configured notifications.
+A dry run stops at the first match. You can run it without an account, but
+an expired stored token stops the search with exit code 3. A dry run skips
+the lock and the check for existing bookings. It still sends any configured
+notifications.
 
 **Removing `--dry-run` allows a paid booking.** You confirm the criteria once.
 The CLI checks for current or upcoming bookings unless you pass

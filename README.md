@@ -48,8 +48,8 @@ For phone alerts, [set up Telegram or ntfy](https://github.com/maxboettinger/tei
 
 ## Book a car
 
-Try a dry run first. It shows the closest match and stops. If 18:00 has
-already passed, the deadline falls tomorrow.
+Try a dry run first. It shows the closest match and stops. Check the date
+in the prompt. A bare deadline such as `18:00` can mean tomorrow.
 
 ```sh
 teilauto autobook --radius 800 --deadline 18:00 --dry-run
