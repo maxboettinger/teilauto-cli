@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "teilauto-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Modern CLI for teilauto/CityFlitzer carsharing - search cars, check prices, manage bookings, and auto-book with notifications."
 readme = "README.md"
 license = "MIT"
