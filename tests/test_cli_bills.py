@@ -244,7 +244,7 @@ def test_bills_download_other_port_on_api_host_gets_no_token(
 def test_bills_list_survives_wrong_field_types(runner, logged_in, respx_mock):
     body = (
         b'[{"id": "r-1", "billDate": 20260101, "billNumber": ["x"], "currency": "EUR",'
-        b' "sum": {"grossAmount": NaN}, "billDocument": {"base64String": 5}}]'
+        b' "sum": {"grossAmount": "NaN"}, "billDocument": {"base64String": 5}}]'
     )
     respx_mock.get(f"{BASE_URL}/bills").mock(
         return_value=httpx.Response(200, content=body, headers={"content-type": "application/json"})
@@ -253,6 +253,14 @@ def test_bills_list_survives_wrong_field_types(runner, logged_in, respx_mock):
     assert result.exit_code == 0, result.output
     table = runner.invoke(cli, ["bills", "list"])
     assert table.exit_code == 0, table.output
+
+
+def test_bills_list_json_rejects_invalid_number(runner, logged_in, respx_mock):
+    respx_mock.get(f"{BASE_URL}/bills").respond(
+        200, content=b'[{"id":"r-1","sum":{"grossAmount":NaN}}]'
+    )
+    result = runner.invoke(cli, ["bills", "list", "--json"])
+    assert isinstance(result.exception, ApiError)
 
 
 def test_bills_list_rejects_error_object(runner, logged_in, respx_mock):

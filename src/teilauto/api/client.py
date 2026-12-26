@@ -86,6 +86,10 @@ def _retry_after(header: str | None) -> float | None:
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 def _parse_object(data: Any, parse: Callable[[dict], T]) -> T:
     if not isinstance(data, dict):
         raise ApiError("Expected a JSON object in the API response.")
@@ -180,7 +184,7 @@ class CantamenClient:
             if resp.status_code == 204 or not resp.content:
                 raise response_error("Empty API response.")
             try:
-                return resp.json()
+                return resp.json(parse_constant=_reject_constant)
             except ValueError as exc:
                 raise response_error("Invalid JSON in the API response.") from exc
         failure = TransientApiError if method == "GET" else response_error

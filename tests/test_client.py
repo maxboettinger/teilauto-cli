@@ -268,6 +268,14 @@ def test_list_bookings_rejects_unusable_responses(respx_mock, reply):
         client.list_bookings()
 
 
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_list_bills_rejects_nonfinite_json(respx_mock, constant):
+    body = '[{"id":"r-1","sum":{"grossAmount":' + constant + "}}]"
+    respx_mock.get(f"{BASE_URL}/bills").respond(200, text=body)
+    with CantamenClient() as client, pytest.raises(ApiError, match="Invalid JSON"):
+        client.list_bills()
+
+
 @pytest.mark.parametrize("reply", [httpx.Response(200, json=[]), httpx.Response(204)])
 def test_get_booking_requires_object(respx_mock, reply):
     respx_mock.get(f"{BASE_URL}/bookings/b-1").mock(return_value=reply)
